@@ -49,4 +49,8 @@ export function useAppTitle(title: string | null | undefined) {
 // 开着时也能回桌面、切应用、添加到桌面。抽屉底部不留空：胶囊浮在上面，抽屉里往下滚时收起（HomeBar 的 useHideOnScroll）。
 // 抽屉挂在 body 上、不随应用隐藏，所以 open 要同时看 useIsAppActive()，切走时收起、切回来恢复。
 // 小表单、确认框不用它，仍按 antd 默认层级盖住胶囊：填到一半不该切走。
-export const pageDrawerProps = {zIndex: 880, rootClassName: "pf-page-drawer"} as const;
+// 传入 useIsAppActive()：切到后台时 open 变 false，antd 会播收起动画，而抽屉挂在 body 上，
+// 动画会在桌面或别的应用上闪一下。所以后台时再加一个类把整个抽屉直接藏掉（见 shell.css）。
+export function pageDrawerProps(active: boolean) {
+    return {zIndex: 880, rootClassName: active ? "pf-page-drawer" : "pf-page-drawer pf-page-drawer-away"} as const;
+}

@@ -1,5 +1,5 @@
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
-import {useSearchParams} from 'react-router-dom';
+import {useLocation, useNavigate, useSearchParams} from 'react-router-dom';
 import {useIsAppActive} from '../shell/runtime';
 import {
     Button,
@@ -510,11 +510,20 @@ export default function Library(props: LibraryProps) {
     return <LibraryVoiceProvider><LibraryContent {...props}/></LibraryVoiceProvider>;
 }
 
+const DETAIL_PUSHED_STATE = {libraryDetailPushed: true};
+
 function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
     const voiceBusy = useLibraryVoiceBusy();
     const isMobile = useIsMobile();
-    // 筛选状态放在地址的查询参数里（刷新、分享链接都能还原），只用 replace 改，不进浏览器历史
+    // 筛选状态放在地址的查询参数里（刷新、分享链接都能还原），只用 replace 改，不进浏览器历史。
+    // 例外是在页面上点开详情：新增一条历史，这样左滑（后退）先关详情回到列表；
+    // 这条历史的 state 带 DETAIL_PUSHED_STATE，用按钮关详情时退回去，而不是再留一条
     const [searchParams, setSearchParams] = useSearchParams();
+    const location = useLocation();
+    const navigate = useNavigate();
+    const detailPushed = (location.state as { libraryDetailPushed?: boolean } | null)?.libraryDetailPushed === true;
+    const detailPushedRef = useRef(detailPushed);
+    detailPushedRef.current = detailPushed;
     const searchParamsRef = useRef(searchParams);
     searchParamsRef.current = searchParams;
     const appActive = useIsAppActive();
@@ -868,8 +877,25 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
         if (params.toString() === current.toString()) {
             return;
         }
-        setSearchParams(params, {replace: true});
+        const openedHere = detailId !== null && !current.has(URL_STATE_PARAM_KEYS.detailTaskId) && !urlDetailIntentRef.current;
+        if (openedHere) {
+            setSearchParams(params, {state: DETAIL_PUSHED_STATE});
+            return;
+        }
+        // 详情开着时改筛选、换作品，仍是原来那条历史，保留标记
+        const keepMark = detailId !== null && detailPushedRef.current;
+        setSearchParams(params, {replace: true, state: keepMark ? DETAIL_PUSHED_STATE : null});
     }, [appActive, openDetailId, searchText, selectedCategory, selectedStatuses, setSearchParams, sortBy, todoReasonFilter, urlDetailNonce]);
+
+    // 详情是点开时新增的那条历史：退回去，地址变化后由上面跟随地址的 effect 关掉详情
+    const closeDetail = useCallback(() => {
+        if (detailPushedRef.current) {
+            navigate(-1);
+            return;
+        }
+        setShowDetail(false);
+        setDetailItem(null);
+    }, [navigate]);
 
     // 提取所有分类（从 extra.category 字段）
     const categories: string[] = useMemo(() => {
@@ -2400,10 +2426,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                 } : null}
                 categories={categories}
                 todoReasonOptions={todoReasonOptions}
-                onClose={() => {
-                    setShowDetail(false);
-                    setDetailItem(null);
-                }}
+                onClose={closeDetail}
                 onSave={handleSaveItem}
                 onToggleFavorite={(item) => {
                     handleToggleFavorite(item);
@@ -2411,8 +2434,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                 }}
                 onDelete={(item) => {
                     handleDeleteItem(item);
-                    setShowDetail(false);
-                    setDetailItem(null);
+                    closeDetail();
                 }}
             />
 

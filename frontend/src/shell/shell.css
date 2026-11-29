@@ -1550,3 +1550,8 @@ html.pf-no-homebar {
 .pf-widget::after {
     background: linear-gradient(160deg, rgba(255, 255, 255, 1) 0%, rgba(255, 255, 255, .4) 35%, rgba(255, 255, 255, 0) 60%, rgba(255, 255, 255, .6) 100%);
 }
+
+/* 像页面一样的抽屉所在应用切到后台时，收起动画不能露出来（见 runtime.tsx 的 pageDrawerProps） */
+.pf-page-drawer-away {
+    display: none !important;
+}

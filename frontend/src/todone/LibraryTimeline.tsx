@@ -1232,7 +1232,7 @@ export default function LibraryTimeline({visible, items, onClose, onItemClick}: 
 
     return (
         <Drawer
-            {...pageDrawerProps}
+            {...pageDrawerProps(appActive)}
             title={
                 <Flex justify="space-between" align="center">
                     <Space>

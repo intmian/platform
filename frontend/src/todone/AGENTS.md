@@ -8,6 +8,7 @@
 - 旧地址 `/todone/<encodeURIComponent("dir-1/dir-5/grp-12|标题|2")>` 还在 iOS 主屏幕图标里，取最后一个 `grp-N` 替换成新地址，不能删。
 - 以前“直接打开分组偶尔是空列表”：旧地址带着目录链，分组移到别的目录后，后端按 `(ParentDirID, GroupID)` 找不到就报错，前端不提示，看着像空清单。现在目录链只从目录树取，加载失败会提示。
 - Todone 在外壳里保活：切走后 DOM 还在、路由冻结在离开时那一页。不能直接读写 `window.location`/`window.history`（Library 的筛选参数用 `useSearchParams`，在后台时不写）；回到前台刷新的逻辑要同时挂 `useAppActive`；标题用 `useAppTitle`；挂在 body 上的抽屉在后台要关掉（`open && useIsAppActive()`）。
+- 已定：Library 在页面上点开详情会新增一条浏览历史，左滑（后退）先关详情回到列表；用按钮关详情是退回这条历史。筛选参数仍只用 replace。像页面一样的抽屉在应用切到后台时直接藏掉（`pageDrawerProps(active)`），不然收起动画会在桌面上闪一下。
 - 请求都走 `net/send_back.ts`（底层是 `common/api.ts`），导出的函数签名不要改，调用方很多。
 - 目录里分组的 `⋯` 菜单有“添加到桌面”，桌面链接就是 `/todone/g/<id>`。
 

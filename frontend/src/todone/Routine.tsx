@@ -761,7 +761,7 @@ export default function Routine(props: RoutineProps) {
 
         {/* ---------- 编辑 ---------- */}
         <Drawer
-            {...pageDrawerProps}
+            {...pageDrawerProps(appActive)}
             open={!!editor && appActive}
             onClose={() => setEditor(null)}
             placement={isMobile ? 'bottom' : 'right'}
@@ -1268,7 +1268,7 @@ function ReviewSheet(props: {
     const empty = active.length === 0;
 
     const appActive = useIsAppActive();
-    return <Drawer {...pageDrawerProps} open={props.open && appActive} onClose={props.onClose} placement={props.isMobile ? 'bottom' : 'right'}
+    return <Drawer {...pageDrawerProps(appActive)} open={props.open && appActive} onClose={props.onClose} placement={props.isMobile ? 'bottom' : 'right'}
                    height={props.isMobile ? '85%' : undefined} width={props.isMobile ? undefined : 420}
                    title="复核" className="rt-drawer" rootStyle={props.rootStyle}>
         <div className="rt-review-hero">

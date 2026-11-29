@@ -161,7 +161,7 @@ export function Todone() {
             /> : null}
         {/* 抽屉挂在 body 上，Todone 切到后台时要跟着收起来，不然会盖在别的应用上 */}
         <Drawer
-            {...pageDrawerProps}
+            {...pageDrawerProps(active)}
             autoFocus={false}
             title="目录"
             placement="left"
@@ -215,7 +215,7 @@ export function Todone() {
         </div>
 
         <Drawer
-            {...pageDrawerProps}
+            {...pageDrawerProps(active)}
             title="任务详情"
             placement="right"
             closable={true}

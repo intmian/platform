@@ -1951,7 +1951,7 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
 
     return (
         <Drawer
-            {...pageDrawerProps}
+            {...pageDrawerProps(appActive)}
             className="library-detail-drawer"
             title={
                 <span className="library-detail-drawer-title" title={displayTitle || '未命名'}>
