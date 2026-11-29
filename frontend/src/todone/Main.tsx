@@ -18,6 +18,7 @@ import Routine from "./Routine";
 import Overview from "./Overview";
 import {OverviewGroup, sendGetDirTree} from "./net/send_back";
 import {locateInPage, LocateTarget} from "./locate";
+import {SaveBadge} from "./saveStatus";
 import {findGroupInTree, parseGroupIdParam, parseLegacyGroupParam, TODONE_BASE, todoneGroupPath} from "./route";
 
 // 旧格式的分组地址（/todone/<编码后的 addr|title|type>），换成 /todone/g/<id>
@@ -227,5 +228,6 @@ export function Todone() {
                 <TaskDetail addr={selectTaskAddr} task={taskRef.current} refreshApi={refreshApiRef.current}
                             tree={treeRef.current}/>}
         </Drawer>
+        <SaveBadge/>
     </div></GroupReloadCtx.Provider>
 }

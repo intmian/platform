@@ -36,6 +36,7 @@ import {
 import {useAppActive} from "../shell/runtime";
 import "./Routine.css";
 import "./Overview.css";
+import {reportSaveFailed, trackSave} from "./saveStatus";
 
 /**
  * 关注页：只看收藏的清单（整个分组或其中一栏）。
@@ -158,12 +159,16 @@ export default function Overview(props: OverviewProps) {
         });
         setTouched((prev) => new Set(prev).add(key));
         patch(done);
-        const ret = await sendSetTaskDone({
+        const ret = await trackSave(sendSetTaskDone({
             UserID: userID, DirID: g.DirID, GroupID: g.GroupID, SubGroupID: ot.SubGroupID, TaskID: ot.Task.ID, Done: done,
-        });
+        }));
         if (!ret.ok) {
-            message.error('保存失败，已恢复');
-            patch(!done);
+            reportSaveFailed([ot.Task.Title]);
+            // 之后又点过就以新的为准，不撤回
+            setData((prev) => prev && {
+                ...prev,
+                Tasks: (prev.Tasks ?? []).map((x) => x.Task.ID === ot.Task.ID && x.Task.Done === done ? {...x, Task: {...x.Task, Done: !done}} : x),
+            });
         }
     };
 
@@ -187,10 +192,20 @@ export default function Overview(props: OverviewProps) {
             });
             return {...prev, [gid]: next};
         });
-        const res = await sendSaveRoutine({UserID: userID, DirID: rd.group.DirID, GroupID: gid, Nodes: changed, DelTasks: []});
+        const res = await trackSave(sendSaveRoutine({UserID: userID, DirID: rd.group.DirID, GroupID: gid, Nodes: changed, DelTasks: []}));
         if (!res.ok) {
-            message.error('保存失败，已恢复');
-            setNodes((prev) => ({...prev, [gid]: before}));
+            reportSaveFailed(leaves.map((l) => l.task.Title));
+            // 只撤回这次改的、之后没再被改过的节点；整份退回会抹掉期间别的勾选
+            setNodes((prev) => {
+                const next = {...(prev[gid] ?? {})};
+                changed.forEach((c) => {
+                    const key = nodeKey(c.Kind, c.NodeID);
+                    if (next[key] !== c) return;
+                    if (before[key]) next[key] = before[key];
+                    else delete next[key];
+                });
+                return {...prev, [gid]: next};
+            });
         }
     };
 

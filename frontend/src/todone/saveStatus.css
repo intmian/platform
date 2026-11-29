@@ -1,0 +1,90 @@
+/* 右下角保存胶囊。挂在 Todone 页面里（不挂 body），应用切到后台时跟着藏起来。 */
+.todone-save {
+    position: fixed;
+    right: 16px;
+    bottom: calc(var(--homebar-h, 0px) + var(--safe-bottom, 0px) + 8px);
+    z-index: 900;
+    height: 34px;
+    min-width: 34px;
+    max-width: min(320px, calc(100vw - 32px));
+    box-sizing: border-box;
+    padding: 0 9px;
+    border-radius: 17px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    font-size: 13px;
+    white-space: nowrap;
+    color: var(--ts-text);
+    background: var(--ts-bg);
+    border: 1px solid var(--ts-border);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, .08);
+    transform-origin: right center;
+    opacity: 0;
+    transform: scale(.3);
+    pointer-events: none;
+    transition: opacity .3s, transform .35s cubic-bezier(.3, 1.4, .5, 1), color .2s, background .2s, border-color .2s;
+}
+
+.todone-save.show {
+    opacity: 1;
+    transform: scale(1);
+    pointer-events: auto;
+}
+
+.todone-save.fade {
+    opacity: 0;
+    transform: scale(.85);
+    transition: opacity .4s, transform .4s;
+}
+
+.todone-save.ok {
+    color: var(--ts-ok);
+}
+
+.todone-save.err {
+    cursor: pointer;
+    color: var(--ts-err);
+    background: var(--ts-err-bg);
+    border-color: var(--ts-err-border);
+}
+
+.todone-save svg {
+    width: 16px;
+    height: 16px;
+    flex: none;
+}
+
+.todone-save-spin {
+    animation: todone-save-spin .8s linear infinite;
+}
+
+.todone-save-check {
+    stroke-dasharray: 14;
+    stroke-dashoffset: 14;
+    animation: todone-save-draw .3s .05s forwards;
+}
+
+.todone-save-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+@keyframes todone-save-spin {
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes todone-save-draw {
+    to {
+        stroke-dashoffset: 0;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .todone-save-spin {
+        animation-duration: 2s;
+    }
+}

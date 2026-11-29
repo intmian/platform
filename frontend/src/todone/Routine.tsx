@@ -38,6 +38,7 @@ import {aggregate, Agg, buildModel, defaultNode, leafState, Model, nodeKey, Owne
 import "./Routine.css";
 import {pageDrawerProps, useAppActive, useIsAppActive} from "../shell/runtime";
 import {Highlight, normKeyword, SearchBox, textMatch} from "./search";
+import {reportSaveFailed, trackSave} from "./saveStatus";
 
 // ---------------- 工具 ----------------
 
@@ -316,31 +317,23 @@ export default function Routine(props: RoutineProps) {
 
     // ---------- 写入 ----------
 
-    // 界面先变、请求后台发。track 记下还在路上的请求：超过 400ms 没回来才显示“保存中…”，
-    // 还有没存完的就关页面时让浏览器拦一下。
+    // 界面先变、请求后台发。track 记下还在路上的请求：右下角的保存胶囊跟着转（saveStatus.tsx），
+    // 还有没存完的就关页面时让浏览器拦一下，回到前台也先不拉数据。
     const pendingRef = useRef(0);
     const [pending, setPending] = useState(0);
-    const [slowSaving, setSlowSaving] = useState(false);
     const track = useCallback(<T, >(p: Promise<T>): Promise<T> => {
         pendingRef.current++;
         setPending(pendingRef.current);
-        return p.finally(() => {
+        return trackSave(p).finally(() => {
             pendingRef.current--;
             setPending(pendingRef.current);
         });
     }, []);
     useEffect(() => {
-        if (!pending) {
-            setSlowSaving(false);
-            return;
-        }
-        const t = window.setTimeout(() => setSlowSaving(true), 400);
+        if (!pending) return;
         const guard = (e: BeforeUnloadEvent) => e.preventDefault();
         window.addEventListener('beforeunload', guard);
-        return () => {
-            window.clearTimeout(t);
-            window.removeEventListener('beforeunload', guard);
-        };
+        return () => window.removeEventListener('beforeunload', guard);
     }, [pending > 0]); // eslint-disable-line react-hooks/exhaustive-deps
 
     // 回到前台（切回标签、解锁手机）时重新拉数据，别的设备上的改动也能同步过来；
@@ -360,7 +353,23 @@ export default function Routine(props: RoutineProps) {
         return () => document.removeEventListener('visibilitychange', onVisible);
     }, [refreshOnReturn]);
 
-    const commit = useCallback(async (changed: PRoutineNode[], delTasks: RoutineDelTasks[] = []) => {
+    // 失败提示里用的名字：没指定就按改动的节点找标题
+    const titlesRef = useRef({subGroups, tasks});
+    titlesRef.current = {subGroups, tasks};
+    const nodeTitles = (changed: PRoutineNode[]): string[] => {
+        const {subGroups: sgs, tasks: ts} = titlesRef.current;
+        return changed.map((c) => {
+            if (c.Kind === RoutineNodeKind.Task) return Object.values(ts).flat().find((t) => t.ID === c.NodeID)?.Title ?? '';
+            if (c.Kind === RoutineNodeKind.SubGroup) return sgs.find((sg) => sg.ID === c.NodeID)?.Title ?? '';
+            return '';
+        }).filter(Boolean);
+    };
+
+    /**
+     * 写节点：界面先变，请求后发。失败时只撤回这次改的节点，而且只撤回之后没再被改过的
+     * （以前整份退回到请求前，会把期间别的勾选一起抹掉）。labels 是失败时胶囊里显示的名字。
+     */
+    const commit = useCallback(async (changed: PRoutineNode[], delTasks: RoutineDelTasks[] = [], labels?: string[]) => {
         const before = nodesRef.current;
         setNodes((prev) => {
             const next = {...prev};
@@ -381,12 +390,21 @@ export default function Routine(props: RoutineProps) {
         }
         const ret = await track(sendSaveRoutine({UserID: userID, DirID: dirID, GroupID: groupID, Nodes: changed, DelTasks: delTasks}));
         if (!ret.ok) {
-            message.error('保存失败，已恢复');
-            setNodes(before);
+            reportSaveFailed(labels ?? nodeTitles(changed));
+            setNodes((prev) => {
+                const next = {...prev};
+                changed.forEach((c) => {
+                    const key = nodeKey(c.Kind, c.NodeID);
+                    if (next[key] !== c) return; // 之后又改过，以新的为准
+                    if (before[key]) next[key] = before[key];
+                    else delete next[key];
+                });
+                return next;
+            });
             if (delTasks.length) loadAll().then();
         }
         return ret.ok;
-    }, [userID, dirID, groupID, loadAll, track]);
+    }, [userID, dirID, groupID, loadAll, track]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const syncOwners = (changed: PRoutineNode[], drop: Set<number> = new Set()): PRoutineNode[] =>
         withOwnerSync(groupID, subGroups, tasks, nodesRef.current, changed, today, drop);
@@ -398,7 +416,7 @@ export default function Routine(props: RoutineProps) {
             message.info(ret.waitingStart ? `${shortDate(ret.waitingStart)} 才开始` : '还没开始');
             return;
         }
-        commit(syncOwners(ret.changed)).then();
+        commit(syncOwners(ret.changed), [], leaves.map((l) => l.task.Title)).then();
     };
 
     /** 清空重来：清空手动节奏下的勾选；本次补充按选择留下（转常驻）或移除。 */
@@ -648,7 +666,6 @@ export default function Routine(props: RoutineProps) {
             </div>
             <div className="rt-hero-actions">
                 {(loading || moving) && <Spin size="small"/>}
-                {slowSaving && !loading && !moving && <span className="rt-saving"><Spin size="small"/> 保存中…</span>}
                 <SearchBox value={search} onChange={setSearch} width={isMobile ? 140 : 160}/>
                 <Tooltip title={hideDone ? '显示已完成' : '隐藏已完成'}>
                     <Button type="text" icon={hideDone ? <EyeInvisibleOutlined/> : <EyeOutlined/>}

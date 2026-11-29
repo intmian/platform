@@ -1384,14 +1384,6 @@
     font-size: 15px;
 }
 
-.rt-saving {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    font-size: 12px;
-    color: var(--rt-text-3);
-    white-space: nowrap;
-}
 
 /* ---------- 暂不用做 ---------- */
 

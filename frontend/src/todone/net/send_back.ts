@@ -245,8 +245,8 @@ let lastWriteAt = 0;
 export const todoneLastWriteAt = () => lastWriteAt;
 
 // 所有 Todone 接口都走 common/api 的请求内核。沿用旧约定：成功但没有 data 字段也算失败。
-async function todoneRequest(cmd: string, req: object): Promise<TodoneResult> {
-    const ret = await request<object>(TODONE_PATH + cmd, req);
+async function todoneRequest(cmd: string, req: object, init?: RequestInit): Promise<TodoneResult> {
+    const ret = await request<object>(TODONE_PATH + cmd, req, init);
     if (!cmd.startsWith('get')) lastWriteAt = Date.now();
     return {ok: ret.ok && ret.data !== undefined, data: ret.data ?? {}};
 }
@@ -651,8 +651,8 @@ export interface SaveRoutineReq {
 
 export type SaveRoutineRet = object
 
-export async function postTodone<T>(cmd: string, req: object): Promise<{ data: T, ok: boolean }> {
-    const res = await todoneRequest(cmd, req);
+export async function postTodone<T>(cmd: string, req: object, init?: RequestInit): Promise<{ data: T, ok: boolean }> {
+    const res = await todoneRequest(cmd, req, init);
     return {data: res.data as T, ok: res.ok};
 }
 
@@ -660,8 +660,13 @@ export function sendGetRoutine(req: GetRoutineReq) {
     return postTodone<GetRoutineRet>('getRoutine', req);
 }
 
+// 勾选类的写入是界面先变、请求后发，弱网下不能让请求一直挂着：超时按失败算，界面撤回这几项。
+// 超时的请求可能其实已经落库，下次拉数据会再显示出来，个人用可以接受。
+const QUICK_WRITE_TIMEOUT = 10_000;
+const quickWrite = (): RequestInit => ({signal: AbortSignal.timeout(QUICK_WRITE_TIMEOUT)});
+
 export function sendSaveRoutine(req: SaveRoutineReq) {
-    return postTodone<SaveRoutineRet>('saveRoutine', req);
+    return postTodone<SaveRoutineRet>('saveRoutine', req, quickWrite());
 }
 
 // ---------------- 总视图 ----------------
@@ -717,5 +722,5 @@ export function sendSetGroupFavorite(req: { UserID: string, ParentDirID: number,
 
 /** 只改完成状态；总视图的任务不含 Note，不能用 changeTask 整体覆盖。 */
 export function sendSetTaskDone(req: { UserID: string, DirID: number, GroupID: number, SubGroupID: number, TaskID: number, Done: boolean }) {
-    return postTodone<object>('setTaskDone', req);
+    return postTodone<object>('setTaskDone', req, quickWrite());
 }
