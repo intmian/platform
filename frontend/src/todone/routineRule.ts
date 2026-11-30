@@ -16,7 +16,13 @@ import dayjs, {Dayjs} from "dayjs";
  *
  * 标记（Mark）：
  * - 继承节奏的叶子：勾选时刻 ISO；勾选日期 >= 本期开始日才算勾上，刷新无需写库。
+ *   提前完成下一期时写 `勾选时刻|那一期开始日`，按两者中较晚的算（见 leafEffDate）。
  * - 节奏层：`完成的那一期开始日|完成日`。用于“完成后 N 天”的下次刷新、单项节奏的勾选和连续未完成的计数。
+ *   日历规则提前完成下一期时，记的就是下一期的开始日；它 >= 这一期开始日，所以这一期也算做完。
+ *
+ * 提前完成（ahead）：
+ * - 日历规则：这一期做完（或第一期还没到）时，可以先把下一期（第一期）做掉，最多提前一期。
+ * - 完成后 N 天：这一期做完、或还没开始时，提前做就是从今天重新开始这一期。
  */
 
 export type DaySpec =
@@ -304,11 +310,15 @@ export interface Round {
     next?: string // 下一个刷新日（after 规则只在完成后已知）
     markDone: boolean // 节奏层标记显示这一期已完成
     missed: number // 这一期之前连续未完成的期数
+    ahead?: string // 可以提前完成的那一期的开始日：日历规则是下一期（未开始时是第一期）；after 规则是今天（从今天重新开始）
+    aheadMode?: 'next' | 'restart' // next：日历规则，先做掉下一期；restart：after 规则，从今天重新开始
+    aheadDone: boolean // 节奏层标记显示已提前完成了 ahead 那一期（只有日历规则）
+    after?: string // 日历规则：ahead 那一期之后的下一个刷新日，提前完成后“下次要做”的日子
 }
 
 /** 根据节奏层的规则和标记，算出它当前所处的这一期。 */
 export function evalRound(rule: RoutineRule, mark: string, today: string = todayStr()): Round {
-    if (rule.kind === 'manual') return {manual: true, waiting: false, markDone: false, missed: 0};
+    if (rule.kind === 'manual') return {manual: true, waiting: false, markDone: false, missed: 0, aheadDone: false};
     const t = dayjs(today).startOf('day');
     const m = splitMark(mark);
     const grace = rule.grace ?? 0;
@@ -330,31 +340,60 @@ export function evalRound(rule: RoutineRule, mark: string, today: string = today
             // `开始日|`：这一期从开始日起、还没做（取消勾选时写入）
             start = dayjs(m.round && dayjs(m.round).isValid() ? m.round : rule.start);
         }
-        if (start.isAfter(t, 'day')) return {manual: false, waiting: true, start: start.format(DATE_FMT), markDone: false, missed: 0};
+        if (start.isAfter(t, 'day')) {
+            return {manual: false, waiting: true, start: start.format(DATE_FMT), markDone: false, missed: 0, ahead: today, aheadMode: 'restart', aheadDone: false};
+        }
+        // 今天刚做完的不算提前（再做一次也还是今天）
+        const canAhead = markDone && !!m.done && m.done < today;
         return {
             manual: false, waiting: false, markDone, missed: 0, next,
             start: start.format(DATE_FMT),
             deadline: start.add(grace, 'day').format(DATE_FMT),
+            ahead: canAhead ? today : undefined, aheadMode: 'restart', aheadDone: false,
         };
     }
 
     const cur = prevRefresh(rule, t);
     if (!cur) {
         const first = nextRefresh(rule, t);
-        return {manual: false, waiting: true, start: first?.format(DATE_FMT), markDone: false, missed: 0};
+        const f = first?.format(DATE_FMT);
+        return {
+            manual: false, waiting: true, start: f, markDone: false, missed: 0,
+            ahead: f, aheadMode: 'next', aheadDone: !!f && m.round === f, after: first ? nextRefresh(rule, first)?.format(DATE_FMT) : undefined,
+        };
     }
     const next = nextRefresh(rule, cur);
     const gap = next ? next.diff(cur, 'day') : Infinity;
     const start = cur.format(DATE_FMT);
+    const nextStr = next?.format(DATE_FMT);
     const base = m.round && dayjs(m.round).isValid() ? dayjs(m.round) : dayjs(rule.start).subtract(1, 'day');
     return {
         manual: false, waiting: false,
         start,
         deadline: cur.add(Math.min(grace, gap - 1), 'day').format(DATE_FMT),
-        next: next?.format(DATE_FMT),
-        markDone: m.round === start,
+        next: nextStr,
+        // 提前完成了下一期时 round 是下一期的开始日，这一期同样算做完
+        markDone: !!m.round && m.round >= start,
         missed: base.isBefore(cur, 'day') ? countRefresh(rule, base, cur) : 0,
+        ahead: nextStr,
+        aheadMode: 'next',
+        aheadDone: !!nextStr && m.round === nextStr,
+        after: next ? nextRefresh(rule, next)?.format(DATE_FMT) : undefined,
     };
+}
+
+/** 继承节奏的叶子标记：勾选日期，以及提前勾的是哪一期（没有就是空）。 */
+export function splitLeafMark(leafMark: string): { date: string, forRound: string } {
+    if (!leafMark) return {date: '', forRound: ''};
+    const [at, forRound] = leafMark.split('|');
+    const d = dayjs(at);
+    return {date: d.isValid() ? d.format(DATE_FMT) : '', forRound: forRound ?? ''};
+}
+
+/** 叶子的勾选算在哪天：勾选日期和提前勾的那一期取较晚的。 */
+export function leafEffDate(leafMark: string): string {
+    const {date, forRound} = splitLeafMark(leafMark);
+    return forRound > date ? forRound : date;
 }
 
 /** 继承节奏的叶子是否勾上：勾选发生在这一期开始之后才算。 */
@@ -362,7 +401,14 @@ export function leafChecked(round: Round, leafMark: string): boolean {
     if (!leafMark) return false;
     if (round.manual) return true;
     if (round.waiting || !round.start) return false;
-    return dayjs(leafMark).format(DATE_FMT) >= round.start;
+    const eff = leafEffDate(leafMark);
+    return !!eff && eff >= round.start;
+}
+
+/** 继承日历节奏的叶子是否已提前完成了下一期。 */
+export function leafAhead(round: Round, leafMark: string): boolean {
+    if (!leafMark || round.aheadMode !== 'next' || !round.ahead) return false;
+    return leafEffDate(leafMark) >= round.ahead;
 }
 
 export interface RoundView {
@@ -374,8 +420,12 @@ export interface RoundView {
 /** 节奏层的状态文案。done 为这一期是否已完成。 */
 export function roundView(round: Round, done: boolean, today: string = todayStr()): RoundView {
     if (round.manual) return {phase: 'manual', label: '', missed: 0};
-    if (round.waiting) return {phase: 'waiting', label: round.start ? `${shortDate(round.start)} 开始` : '未开始', missed: 0};
+    if (round.waiting) {
+        if (round.aheadDone && round.start) return {phase: 'waiting', label: `${shortDate(round.start)} 已提前`, missed: 0};
+        return {phase: 'waiting', label: round.start ? `${shortDate(round.start)} 开始` : '未开始', missed: 0};
+    }
     const missed = round.missed;
+    if (done && round.aheadDone && round.ahead) return {phase: 'done', label: `${shortDate(round.ahead)} 已提前`, missed: 0};
     if (done) return {phase: 'done', label: round.next ? `下次 ${shortDate(round.next)}` : '已完成', missed: 0};
     const t = dayjs(today).startOf('day');
     const dl = dayjs(round.deadline);

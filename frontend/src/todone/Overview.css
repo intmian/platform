@@ -347,9 +347,28 @@
 }
 
 .ov-ag {
-    display: flex;
-    flex-direction: column;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    column-gap: 8px;
     color: var(--rt-text) !important;
+}
+
+/* 圆圈占左边一列、跨标题和来源两行；外面留出点击区，免得点偏跳走 */
+.ov-ag-check {
+    grid-row: span 2;
+    display: flex;
+    padding: 2px 4px 4px 0;
+    margin-left: -2px;
+    cursor: pointer;
+}
+
+.ov-ag-title, .ov-ag-src {
+    grid-column: 2;
+}
+
+.ov-ag-done .ov-ag-title {
+    color: var(--rt-text-3);
+    text-decoration: line-through;
 }
 
 .ov-ag:hover .ov-ag-title {

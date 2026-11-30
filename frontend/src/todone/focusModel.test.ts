@@ -153,16 +153,19 @@ describe("例行清单", () => {
         expect(it0.kind === "routine" && it0.owner.ownLeaves.map((l) => l.task.ID)).toEqual([b.ID]);
     });
 
-    it("这一期做完了不显示", () => {
+    it("这一期做完了不在主栏，下一次进“接下来”", () => {
         const a = task();
         const data = overview({
             Tasks: [ot(a, 2, 21)],
             RoutineNodes: [
-                node(RoutineNodeKind.Group, 2, {Rule: daily}),
+                node(RoutineNodeKind.Group, 2, {Rule: daily, Mark: `${TODAY}|${TODAY}`}),
                 node(RoutineNodeKind.Task, a.ID, {SubGroupID: 21, Mark: `${TODAY}T08:00:00+08:00`}),
             ],
         });
-        expect(Object.values(focusFromOverview(data, TODAY)).flat()).toHaveLength(0);
+        const f = focusFromOverview(data, TODAY);
+        expect([...f.overdue, ...f.today, ...f.doing]).toHaveLength(0);
+        expect(f.soon).toHaveLength(1);
+        expect(f.soon[0].timing.sort).toBe(1);
     });
 
     it("事项自己的节奏，昨天没做算逾期", () => {

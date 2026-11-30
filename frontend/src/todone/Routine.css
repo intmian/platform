@@ -1425,3 +1425,13 @@
     text-align: center;
     color: var(--rt-text-3);
 }
+
+/* 提前完成的提示里的“撤销” */
+.rt-toast-undo {
+    margin-left: 12px;
+    font-weight: 500;
+}
+
+.rt-row-sub-ahead {
+    color: var(--rt-primary);
+}

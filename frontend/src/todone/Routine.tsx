@@ -32,9 +32,9 @@ import {
     sendTaskMove,
 } from "./net/send_back";
 import {describeRule, MANUAL_RULE, parseRule, RoundView, RoutineRule, shortDate, stringifyRule, todayStr} from "./routineRule";
-import {CheckValue, ProgressRing, RhythmChip, RoutineCheck, RuleEditor, RuleIcon} from "./RoutineParts";
+import {aheadToast, CheckValue, ProgressRing, RhythmChip, RoutineCheck, RuleEditor, RuleIcon} from "./RoutineParts";
 import {useIsMobile} from "../common/breakpoints";
-import {aggregate, Agg, buildModel, defaultNode, leafState, Model, nodeKey, Owner, restDate, resumeNodes, SgModel, toggleLeaves, VNode, withOwnerSync} from "./routineModel";
+import {aggregate, Agg, buildModel, defaultNode, leafState, nextDone, Model, nodeKey, Owner, restDate, resumeNodes, SgModel, toggleLeaves, undoNodes, VNode, withOwnerSync} from "./routineModel";
 import "./Routine.css";
 import {pageDrawerProps, useAppActive, useIsAppActive} from "../shell/runtime";
 import {Highlight, normKeyword, SearchBox, textMatch} from "./search";
@@ -120,6 +120,32 @@ function useLocalFlag(key: string, init: boolean): [boolean, (v: boolean) => voi
     return [v, set];
 }
 
+
+/** 暂不用做的一行（跟随上级节奏的）：已提前完成的写哪一次，否则写下次 / 开始日。 */
+function RestLabel(props: { v: VNode, scope: VNode[] }) {
+    const {v, scope} = props;
+    const r = v.owner.round;
+    if (scope.length > 0 && scope.every((l) => l.ahead) && r.ahead) {
+        return <span className="rt-row-sub rt-row-sub-ahead">{shortDate(r.ahead)} 已提前</span>;
+    }
+    const d = restDate(v.folder ? (scope.find((l) => !l.ahead) ?? v) : v);
+    if (!d) return null;
+    return <span className="rt-row-sub">{v.active || scope.some((l) => l.active) ? `下次 ${shortDate(d)}` : `${shortDate(d)} 开始`}</span>;
+}
+
+/** 暂不用做的分组：只提前了一部分时写进度（这一期的 n/n 没意义，全提前了节奏标签会写）。 */
+function AheadCount(props: { scope: VNode[] }) {
+    const n = props.scope.filter((l) => l.ahead).length;
+    if (n === 0 || n === props.scope.length) return null;
+    return <span className="rt-row-sub rt-row-sub-ahead">已提前 {n}/{props.scope.length}</span>;
+}
+
+/** 下一次的勾选状态：已提前完成的算勾上。 */
+function aheadValue(leaves: VNode[]): CheckValue {
+    const n = leaves.filter(nextDone).length;
+    if (leaves.length > 0 && n === leaves.length) return 'on';
+    return n > 0 ? 'mixed' : 'off';
+}
 
 function checkValue(leaves: VNode[]): CheckValue {
     const act = leaves.filter((l) => l.active);
@@ -409,14 +435,22 @@ export default function Routine(props: RoutineProps) {
     const syncOwners = (changed: PRoutineNode[], drop: Set<number> = new Set()): PRoutineNode[] =>
         withOwnerSync(groupID, subGroups, tasks, nodesRef.current, changed, today, drop);
 
-    /** 勾选/取消一组叶子。未开始的节奏不能勾。 */
+    /** 勾选/取消一组叶子；暂不用做的是提前完成下一次（规则在 toggleLeaves）。 */
     const toggle = (leaves: VNode[]) => {
         const ret = toggleLeaves(leaves, today);
         if (!ret.changed) {
             message.info(ret.waitingStart ? `${shortDate(ret.waitingStart)} 才开始` : '还没开始');
             return;
         }
-        commit(syncOwners(ret.changed), [], leaves.map((l) => l.task.Title)).then();
+        const before = nodesRef.current;
+        const changed = syncOwners(ret.changed);
+        const labels = leaves.map((l) => l.task.Title);
+        commit(changed, [], labels).then((ok) => {
+            if (!ok || !ret.text) return;
+            if (ret.mode !== 'ahead') return message.info(ret.text);
+            // 撤销：把这次改到的节点原样放回去
+            aheadToast(ret.text, () => commit(undoNodes(changed, before), [], labels).then());
+        });
     };
 
     /** 清空重来：清空手动节奏下的勾选；本次补充按选择留下（转常驻）或移除。 */
@@ -868,9 +902,11 @@ function SubGroupCard(props: {
     const others = sgm.leaves.filter((l) => l.owner !== sgm.owner);
     const agg = aggregate(scope);
     const overdue = aggregate(sgm.leaves).overdue; // 红点统计整块，方便扫出哪块有问题
-    const cv = checkValue(scope);
     const container = scope.length === 0 && others.length > 0;
     const waiting = agg.total === 0 && agg.waiting > 0;
+    // 第一期还没到的卡片：勾选框表示第一期，可以提前完成
+    const cv = waiting ? aheadValue(scope) : checkValue(scope);
+    const lockCheck = (waiting && !scope.some((l) => l.canAhead || l.ahead)) || sgm.paused;
     const allDone = checkValue(sgm.leaves) === 'on';
     const reset = resettable(props.model, sgm.leaves);
     const {setNodeRef} = useDroppable({id: `card-${sgm.sg.ID}`, data: {kind: 'card', id: sgm.sg.ID}});
@@ -903,7 +939,7 @@ function SubGroupCard(props: {
             </span>
             {container
                 ? <span className="rt-check-spacer" style={{width: 24}}/>
-                : <RoutineCheck value={cv} size={24} disabled={waiting || sgm.paused} onClick={() => !sgm.paused && props.ctx.onToggle(scope)}/>}
+                : <RoutineCheck value={cv} size={24} disabled={lockCheck} onClick={() => !sgm.paused && props.ctx.onToggle(scope)}/>}
             <div className="rt-card-title" onClick={() => setOpen(!open)}>
                 <span className="rt-card-name"><Highlight text={sgm.sg.Title} kw={kw}/></span>
                 {sgm.paused
@@ -1005,9 +1041,11 @@ function Row(props: { v: VNode, ctx: RowCtx }) {
     const scope = v.folder ? ownScope(v.leaves, v.owner) : [v];
     const others = v.leaves.filter((l) => l.owner !== v.owner);
     const container = v.folder && scope.length === 0 && others.length > 0;
-    const cv = checkValue(scope);
     const arr = ctx.arrangement;
-    const resting = arr.rest.has(v.task.ID);
+    const resting = arr.rest.has(v.task.ID) || (v.folder && scope.length > 0 && scope.every((l) => arr.rest.has(l.task.ID)));
+    // 暂不用做里的勾选框表示“下一次”：空着是还没做，勾上是已提前完成，点一下提前完成
+    const cv = resting && !ctx.keyword ? aheadValue(scope) : checkValue(scope);
+    const canAhead = resting && scope.some((l) => l.canAhead || l.ahead);
     const [foldOpen, setOpen] = useFold(`todone:routine:taskOpen:${v.task.ID}`, v.paused || arr.idle.has(`t${v.task.ID}`), arr.ver);
     // 搜索时：自己命中就照常显示下面的内容；只是下面有命中的，强制展开并只列命中的
     const kw = ctx.keyword;
@@ -1029,7 +1067,7 @@ function Row(props: { v: VNode, ctx: RowCtx }) {
         const t = window.setTimeout(() => setOpen(true), 500);
         return () => window.clearTimeout(t);
     }, [dropPos, open, setOpen]);
-    const waiting = scope.length > 0 && scope.every((l) => !l.active);
+    const waiting = scope.length > 0 && scope.every((l) => !l.active) && !canAhead;
     // “隐藏已完成”只管今天做完的和手动清单里勾过的；暂不用做的已经收在底下了
     const hidden = !kw && ctx.hideDone && !resting && checkValue(v.leaves) === 'on';
     const agg = v.folder ? aggregate(scope) : null;
@@ -1079,10 +1117,11 @@ function Row(props: { v: VNode, ctx: RowCtx }) {
                             {v.node.Paused && <span className="rt-tag">已停用</span>}
                             {(v.ownsRhythm || v.folder) && !v.paused &&
                                 <LayerRhythm own={v.ownsRhythm} rule={v.rule} view={v.owner.view} onEdit={() => ctx.onEdit(v.task.ID)}/>}
-                            {agg && v.leaves.length > 0 && <LayerCount agg={agg} waiting={waiting} others={others} small/>}
+                            {agg && v.leaves.length > 0 && (resting && !kw
+                                ? <AheadCount scope={scope}/>
+                                : <LayerCount agg={agg} waiting={waiting} others={others} small/>)}
                             {v.folder && v.leaves.length === 0 && !v.paused && <span className="rt-row-sub">空分组</span>}
-                            {resting && !v.paused && !v.ownsRhythm && restDate(v) &&
-                                <span className="rt-row-sub">{v.active ? `下次 ${shortDate(restDate(v))}` : `${shortDate(restDate(v))} 开始`}</span>}
+                            {resting && !v.paused && !v.ownsRhythm && <RestLabel v={v} scope={scope}/>}
                         </span>
                     </div>
                     {v.task.Note && <Note text={v.task.Note}/>}

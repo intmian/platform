@@ -1,5 +1,5 @@
 import {useEffect, useMemo, useRef, useState} from "react";
-import {Button, DatePicker, InputNumber, Segmented, Select} from "antd";
+import {Button, DatePicker, InputNumber, message, Segmented, Select} from "antd";
 import {RedoOutlined, ScheduleOutlined} from "@ant-design/icons";
 import dayjs from "dayjs";
 import {useIsMobile} from "../common/breakpoints";
@@ -23,6 +23,22 @@ import {
 } from "./routineRule";
 
 export type CheckValue = 'on' | 'off' | 'mixed';
+
+let aheadSeq = 0;
+
+/** 提前完成后的提示，带“撤销”。连续提前几次只留最后一条。 */
+export function aheadToast(text: string, onUndo: () => void) {
+    const key = `rt-ahead-${++aheadSeq}`;
+    message.destroy(`rt-ahead-${aheadSeq - 1}`);
+    message.success({
+        key,
+        duration: 5,
+        content: <span>{text}<a className="rt-toast-undo" onClick={() => {
+            message.destroy(key);
+            onUndo();
+        }}>撤销</a></span>,
+    });
+}
 
 /** 圆形勾选框：从未勾选变为勾选时弹跳并描绘对勾，半选显示短横。 */
 export function RoutineCheck(props: {

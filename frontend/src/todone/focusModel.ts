@@ -112,6 +112,17 @@ export function ownerTiming(o: Owner, today: Dayjs): Timing | null {
     return null;
 }
 
+/**
+ * 这一期已经做完的节奏层：下一次在 7 天内就放进“接下来”，可以在那里提前完成。
+ * 日历规则提前完成后仍显示在下一期那天（勾着），完成后 N 天的显示在新的到期日。
+ */
+export function nextTiming(o: Owner, today: Dayjs): Timing | null {
+    if (o.round.manual || o.ownLeaves.length === 0 || o.round.waiting || !o.round.next) return null;
+    const d = dayjs(o.round.next);
+    const n = d.diff(today, 'day');
+    return n > 0 && n <= SOON_DAYS ? {bucket: 'soon', label: dayWord(d, today), tone: 'plain', sort: n} : null;
+}
+
 export function itemDone(it: FocusItem): boolean {
     return it.kind === 'task' ? it.ot.Task.Done : it.owner.complete;
 }
@@ -212,8 +223,7 @@ export function buildFocus(input: FocusInput): Focus {
                 }
             }
             const key = `r${gid}:${o.key}`;
-            if (o.complete && !touched.has(key)) return;
-            const timing = ownerTiming(o, t0);
+            const timing = o.complete && !touched.has(key) ? nextTiming(o, t0) : ownerTiming(o, t0);
             if (!timing) return;
             let title = g.Title;
             let subTitle = '';

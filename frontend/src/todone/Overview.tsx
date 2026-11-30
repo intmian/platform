@@ -2,7 +2,7 @@ import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {Button, Dropdown, Empty, Input, message, Popover, Spin, theme, Tooltip} from "antd";
 import {AimOutlined, DownOutlined, FlagFilled, MoreOutlined, PlusOutlined, ReloadOutlined, RightOutlined} from "@ant-design/icons";
 import dayjs, {Dayjs} from "dayjs";
-import {GroupType} from "./net/protocal";
+import {GroupType, PRoutineNode} from "./net/protocal";
 import {
     GetOverviewRet,
     OverviewGroup,
@@ -13,9 +13,9 @@ import {
     sendSetGroupFavorite,
     sendSetTaskDone,
 } from "./net/send_back";
-import {aggregate, Model, nodeKey, toggleLeaves, VNode, withOwnerSync} from "./routineModel";
+import {aggregate, Model, nextDone, nodeKey, toggleLeaves, undoNodes, VNode, withOwnerSync} from "./routineModel";
 import {shortDate, todayStr} from "./routineRule";
-import {RoutineCheck} from "./RoutineParts";
+import {aheadToast, CheckValue, RoutineCheck} from "./RoutineParts";
 import {LocateTarget} from "./locate";
 import {
     Bucket,
@@ -172,19 +172,38 @@ export default function Overview(props: OverviewProps) {
         }
     };
 
-    const toggleRoutine = async (gid: number, leaves: VNode[], touchKey?: string) => {
+    /**
+     * 勾选例行事项。ahead 为真时（“接下来 7 天”里）只做提前完成 / 撤回提前，
+     * 也不记“勾过”：提前完成的留在接下来里，不跑到上面的“今天”。
+     */
+    const toggleRoutine = async (gid: number, leaves: VNode[], touchKey?: string, ahead = false) => {
         const rd = routineData.get(gid);
         if (!rd) return;
-        const ret = toggleLeaves(leaves, today);
+        const ret = toggleLeaves(leaves, today, ahead);
         if (!ret.changed) {
             message.info(ret.waitingStart ? `${shortDate(ret.waitingStart)} 才开始` : '还没开始');
             return;
         }
         const before = nodesRef.current[gid] ?? {};
         const changed = withOwnerSync(gid, rd.subGroups, rd.tasks, before, ret.changed, today);
-        if (touchKey) setTouched((prev) => new Set(prev).add(touchKey));
-        // 节奏层勾完会从列表里消失：把这次涉及的节奏层都记为“勾过”，留在原处
-        leaves.forEach((l) => setTouched((prev) => new Set(prev).add(`r${gid}:${l.owner.key}`)));
+        if (!ahead) {
+            if (touchKey) setTouched((prev) => new Set(prev).add(touchKey));
+            // 节奏层勾完会从列表里消失：把这次涉及的节奏层都记为“勾过”，留在原处
+            leaves.forEach((l) => setTouched((prev) => new Set(prev).add(`r${gid}:${l.owner.key}`)));
+        }
+        const ok = await writeRoutine(gid, changed, before, leaves.map((l) => l.task.Title));
+        if (!ok || !ret.text) return;
+        if (ret.mode !== 'ahead') {
+            message.info(ret.text);
+            return;
+        }
+        aheadToast(ret.text, () => writeRoutine(gid, undoNodes(changed, before), nodesRef.current[gid] ?? {}, leaves.map((l) => l.task.Title)).then());
+    };
+
+    /** 写入一个清单的节点，失败时只撤回这次改的、之后没再被改过的节点。 */
+    const writeRoutine = async (gid: number, changed: PRoutineNode[], before: Record<string, PRoutineNode>, labels: string[]) => {
+        const rd = routineData.get(gid);
+        if (!rd) return false;
         setNodes((prev) => {
             const next = {...(prev[gid] ?? {})};
             changed.forEach((c) => {
@@ -194,7 +213,7 @@ export default function Overview(props: OverviewProps) {
         });
         const res = await trackSave(sendSaveRoutine({UserID: userID, DirID: rd.group.DirID, GroupID: gid, Nodes: changed, DelTasks: []}));
         if (!res.ok) {
-            reportSaveFailed(leaves.map((l) => l.task.Title));
+            reportSaveFailed(labels);
             // 只撤回这次改的、之后没再被改过的节点；整份退回会抹掉期间别的勾选
             setNodes((prev) => {
                 const next = {...(prev[gid] ?? {})};
@@ -207,6 +226,7 @@ export default function Overview(props: OverviewProps) {
                 return {...prev, [gid]: next};
             });
         }
+        return res.ok;
     };
 
     const setFavorite = async (g: OverviewGroup, subGroupID: number, favorite: boolean) => {
@@ -332,7 +352,8 @@ export default function Overview(props: OverviewProps) {
             </section>
             <section className="ov-panel ov-agenda">
                 <div className="ov-panel-title">接下来 {SOON_DAYS} 天</div>
-                <Agenda items={focus.soon} today={t0} onJump={jump}/>
+                <Agenda items={focus.soon} today={t0} onJump={jump} onTaskDone={setTaskDone}
+                        onAhead={(it) => toggleRoutine(it.group.GroupID, it.owner.ownLeaves, undefined, true)}/>
             </section>
         </div>
 
@@ -448,8 +469,14 @@ function RoutineRow(props: { item: RoutineItem, onToggle: (leaves: VNode[]) => v
     </div>;
 }
 
-/** 接下来 7 天：按天排，只是看，不能勾（都还没开始）。点一项跳到清单里。 */
-function Agenda(props: { items: FocusItem[], today: Dayjs, onJump: (it: FocusItem) => void }) {
+/**
+ * 接下来 7 天：按天排。前面的圆圈能勾：例行事项是提前完成那一次，普通任务直接完成。点文字跳到清单里。
+ */
+function Agenda(props: {
+    items: FocusItem[], today: Dayjs, onJump: (it: FocusItem) => void
+    onTaskDone: (ot: OverviewTask, done: boolean) => void
+    onAhead: (it: RoutineItem) => void
+}) {
     if (props.items.length === 0) return <div className="ov-agenda-empty">没有</div>;
     const days = new Map<number, FocusItem[]>();
     props.items.forEach((it) => days.set(it.timing.sort, [...(days.get(it.timing.sort) ?? []), it]));
@@ -463,7 +490,14 @@ function Agenda(props: { items: FocusItem[], today: Dayjs, onJump: (it: FocusIte
                     <span>{d.format('M/D')}</span>
                 </div>
                 <div className="ov-day-items">
-                    {list.map((it) => <a key={it.key} className="ov-ag" onClick={() => props.onJump(it)}>
+                    {list.map((it) => <a key={it.key} className={`ov-ag${agendaValue(it) === 'on' ? ' ov-ag-done' : ''}`} onClick={() => props.onJump(it)}>
+                        <span className="ov-ag-check" onClick={(e) => {
+                            e.stopPropagation();
+                            if (it.kind === 'task') props.onTaskDone(it.ot, !it.ot.Task.Done);
+                            else if (agendaCanTick(it)) props.onAhead(it);
+                        }}>
+                            <RoutineCheck value={agendaValue(it)} size={16} disabled={it.kind === 'routine' && !agendaCanTick(it)}/>
+                        </span>
                         <span className="ov-ag-title">
                             {it.kind === 'task'
                                 ? <>{it.ot.ParentTitle && <span className="ov-row-parent">{it.ot.ParentTitle} ›</span>}{it.ot.Task.Title}</>
@@ -476,6 +510,18 @@ function Agenda(props: { items: FocusItem[], today: Dayjs, onJump: (it: FocusIte
             </div>;
         })}
     </div>;
+}
+
+/** 接下来里一项的勾选状态：例行事项看是否已提前完成。 */
+function agendaValue(it: FocusItem): CheckValue {
+    if (it.kind === 'task') return it.ot.Task.Done ? 'on' : 'off';
+    const leaves = it.owner.ownLeaves;
+    const n = leaves.filter(nextDone).length;
+    return n > 0 && n === leaves.length ? 'on' : n > 0 ? 'mixed' : 'off';
+}
+
+function agendaCanTick(it: RoutineItem): boolean {
+    return it.owner.ownLeaves.some((l) => l.canAhead || l.ahead);
 }
 
 // ---------------- 收藏卡片 ----------------
