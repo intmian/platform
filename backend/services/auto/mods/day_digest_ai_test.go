@@ -50,7 +50,7 @@ func TestGenerateDayDigestParsesJSON(t *testing.T) {
 	if got.Overview == "" || got.PushBrief.Overview != got.Overview {
 		t.Fatalf("page and push should share one overview: %q vs %q", got.Overview, got.PushBrief.Overview)
 	}
-	if len(got.ImportantNews) != 2 || len(got.PushBrief.ImportantNews) != 2 || got.ImportantNews[0].SourceRefs[0] != "nyt:0" {
+	if len(got.ImportantNews) != 2 || len(got.PushBrief.ImportantNews) != 0 || got.ImportantNews[0].SourceRefs[0] != "nyt:0" {
 		t.Fatalf("unexpected news: %#v / %#v", got.ImportantNews, got.PushBrief.ImportantNews)
 	}
 	if strings.Contains(strings.ToLower(chat.prompts[0]), "fsd") {
@@ -67,7 +67,7 @@ func TestGenerateDayDigestParsesJSON(t *testing.T) {
 	}
 }
 
-func TestGenerateDayDigestPushTakesTopNews(t *testing.T) {
+func TestGenerateDayDigestPushSkipsNews(t *testing.T) {
 	report := sampleDigestReport()
 	items := []string{}
 	for i := 0; i < 8; i++ {
@@ -79,8 +79,8 @@ func TestGenerateDayDigestPushTakesTopNews(t *testing.T) {
 	if err != nil {
 		t.Fatalf("generateDayDigest error = %v", err)
 	}
-	if len(got.ImportantNews) != 8 || len(got.PushBrief.ImportantNews) != dayPushNewsCount || got.PushBrief.ImportantNews[0].Title != "新闻0" {
-		t.Fatalf("push should take the first %d of %d news, got %d", dayPushNewsCount, len(got.ImportantNews), len(got.PushBrief.ImportantNews))
+	if len(got.ImportantNews) != 8 || len(got.PushBrief.ImportantNews) != 0 {
+		t.Fatalf("page keeps all news and push carries none, got %d / %d", len(got.ImportantNews), len(got.PushBrief.ImportantNews))
 	}
 }
 
@@ -98,8 +98,8 @@ func TestGenerateDayDigestWeatherLineFromReport(t *testing.T) {
 	if got.PushBrief.WeatherLine != "多云，23-33℃" {
 		t.Fatalf("weather line should come from report, got %q", got.PushBrief.WeatherLine)
 	}
-	if strings.Contains(chat.prompts[0], "多云") {
-		t.Fatalf("weather should not be sent to the AI, got: %s", chat.prompts[0])
+	if !strings.Contains(chat.prompts[0], `"weather":{"textDay":"多云"`) {
+		t.Fatalf("prompt should carry weather for the outfit tip: %s", chat.prompts[0])
 	}
 }
 

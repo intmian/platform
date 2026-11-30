@@ -13,12 +13,20 @@ type digestChat interface {
 
 const dayDigestFailureSummary = "今日摘要生成失败，原始日报已保存，请打开完整日报查看。"
 
-// dayPushNewsCount 是推送里放几条重要新闻：AI 只给一份按重要性排好的列表，推送取前几条。
-const dayPushNewsCount = 5
-
 type dayDigestPromptInput struct {
-	BBC []digestPromptNews `json:"bbc"`
-	NYT []digestPromptNews `json:"nyt"`
+	Weather *digestPromptWeather `json:"weather,omitempty"`
+	BBC     []digestPromptNews   `json:"bbc"`
+	NYT     []digestPromptNews   `json:"nyt"`
+}
+
+// digestPromptWeather 是给 AI 写穿衣建议用的当天天气，只挑和穿衣有关的字段。
+type digestPromptWeather struct {
+	TextDay   string `json:"textDay"`
+	TextNight string `json:"textNight"`
+	TempMin   string `json:"tempMin"`
+	TempMax   string `json:"tempMax"`
+	Wind      string `json:"wind,omitempty"`
+	Humidity  string `json:"humidity,omitempty"`
 }
 
 type digestPromptNews struct {
@@ -28,9 +36,10 @@ type digestPromptNews struct {
 }
 
 // dayDigestAIOutput 是让 AI 返回的最小结构，解析后再展开成 DayDigest。
-// 概要只有一份，推送和页面共用；天气行由代码填，不经过 AI。
+// 概要只有一份，推送和页面共用；天气行由代码填，穿衣建议由 AI 根据天气写。
 type dayDigestAIOutput struct {
 	Overview string            `json:"overview"`
+	Outfit   string            `json:"outfit"`
 	News     []dayDigestAINews `json:"news"`
 }
 
@@ -44,6 +53,21 @@ func buildDayDigestPromptInput(report *DayReport) dayDigestPromptInput {
 	input := dayDigestPromptInput{}
 	if report == nil {
 		return input
+	}
+
+	if len(report.Weather.Daily) > 0 {
+		w := report.Weather.Daily[0]
+		weather := &digestPromptWeather{
+			TextDay:   w.TextDay,
+			TextNight: w.TextNight,
+			TempMin:   w.TempMin,
+			TempMax:   w.TempMax,
+			Humidity:  w.Humidity,
+		}
+		if w.WindScaleDay != "" {
+			weather.Wind = w.WindDirDay + w.WindScaleDay + "级"
+		}
+		input.Weather = weather
 	}
 
 	input.BBC = make([]digestPromptNews, 0, len(report.BbcNews))
@@ -100,16 +124,21 @@ func buildDayDigestPrompt(input dayDigestPromptInput) string {
 	return `你是中文新闻编辑，把下面的外媒新闻整理成给中国读者看的今日要闻，读者在手机上看。
 
 只返回一个 JSON 对象，不要代码块或解释：
-{"overview":"string","news":[{"title":"string","summary":"string","refs":["bbc:0"]}]}
+{"overview":"string","outfit":"string","news":[{"title":"string","summary":"string","refs":["bbc:0"]}]}
 
 overview（今日概览）：
 - 150-220 字，一段话，2-4 句。先讲当天最重要的一两件事，再用一两句带过其他值得知道的动态。
 - 直接讲发生了什么，像新闻导语。不要写"本轮新闻""BBC 和纽约时报报道了""新闻主要集中在"这类描述来源或输入的话，也不要出现媒体名。
 - 示意格式（内容是虚构的，不要照抄）："美联储宣布降息 25 个基点，为年内第二次，并暗示后续节奏会放缓；欧洲市场随之走高。中东方面，停火谈判在开罗重启，但双方在撤军时间表上仍有分歧。另外，日本首相宣布提前解散众院，大选定于下月举行。"
 
+outfit（穿衣建议）：
+- 读者是 28 岁男性。根据输入里的 weather（当天白天/夜间天气、最低/最高气温、风力、湿度）给一句今天具体穿什么的建议，不超过 20 字，口语化，比如"卫衣外面套件薄夹克，晚上会凉"。
+- 有雨雪、大风或温差大时顺带提醒（带伞、防风、早晚加衣）。没有 weather 时返回空字符串。
+
 news（重要新闻）：
-- 6-10 条，按重要性从高到低排，前 5 条会单独推送。同一件事的多篇报道合成一条。
+- 6-10 条，按重要性从高到低排。同一件事的多篇报道合成一条。
 - title 不超过 18 字，直接说事实，不加"重磅""突发"之类的修饰；summary 不超过 60 字，补充关键细节。
+- summary 要和 title 对得上：title 里的主角和事件，summary 里要讲到；外媒原句要改成通顺的中文，写清谁对谁做了什么，不要直译。
 - refs 写这条依据的输入 ref（bbc:n 或 nyt:n），只能用输入里有的。
 
 通用：语言克制准确，不评价，不编造输入里没有的事实。
@@ -156,16 +185,12 @@ func expandDayDigest(report *DayReport, out dayDigestAIOutput) *DayDigest {
 	news = normalizeDigestItems(report, news)
 	overview := strings.TrimSpace(out.Overview)
 
-	pushNews := news
-	if len(pushNews) > dayPushNewsCount {
-		pushNews = pushNews[:dayPushNewsCount]
-	}
-
+	// 推送只放概览和关键词，重要新闻只在完整日报页里看。
 	return &DayDigest{
 		PushBrief: DailyPushBrief{
-			WeatherLine:   buildDayDigestWeatherLine(report),
-			Overview:      overview,
-			ImportantNews: append([]DigestItem(nil), pushNews...),
+			WeatherLine: buildDayDigestWeatherLine(report),
+			Outfit:      strings.TrimSpace(out.Outfit),
+			Overview:    overview,
 		},
 		Overview:      overview,
 		ImportantNews: news,

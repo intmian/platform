@@ -121,6 +121,7 @@ func TestBuildDailyPushMarkdownUsesDigestPushBrief(t *testing.T) {
 	report.Digest = &DayDigest{
 		PushBrief: DailyPushBrief{
 			WeatherLine: "多云，23-33℃",
+			Outfit:      "短袖加薄外套",
 			Overview:    "推送短概览聚焦今日最重要变化。",
 			ImportantNews: []DigestItem{{
 				Title:   "推送重要新闻",
@@ -144,8 +145,11 @@ func TestBuildDailyPushMarkdownUsesDigestPushBrief(t *testing.T) {
 	if !strings.Contains(got, "今日概览") || !strings.Contains(got, "推送短概览聚焦今日最重要变化。") {
 		t.Fatalf("push markdown should include push overview: %s", got)
 	}
-	if !strings.Contains(got, "- 推送重要新闻：短摘要只保留推送需要的信息。") {
-		t.Fatalf("push markdown should include push important news: %s", got)
+	if !strings.Contains(got, "多云，23-33℃ · 短袖加薄外套") {
+		t.Fatalf("push markdown should use the AI outfit tip: %s", got)
+	}
+	if strings.Contains(got, "重要新闻") {
+		t.Fatalf("push markdown should not include important news: %s", got)
 	}
 	if !strings.Contains(got, "- FSD：推送关键词短摘要。") {
 		t.Fatalf("push markdown should include push keyword brief: %s", got)

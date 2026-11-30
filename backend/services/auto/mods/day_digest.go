@@ -19,8 +19,11 @@ type DayDigest struct {
 }
 
 type DailyPushBrief struct {
-	WeatherLine   string         `json:"weatherLine"`
-	Overview      string         `json:"overview"`
+	WeatherLine string `json:"weatherLine"`
+	// Outfit 是 AI 根据天气写的穿衣建议，接在天气行后面；为空时退回按规则生成的问候。
+	Outfit   string `json:"outfit"`
+	Overview string `json:"overview"`
+	// ImportantNews 推送已不再展示，新日报不再填写；旧日报里的数据前端仍会读。
 	ImportantNews []DigestItem   `json:"importantNews"`
 	KeywordBriefs []KeywordBrief `json:"keywordBriefs"`
 }
@@ -104,6 +107,7 @@ func normalizeDayDigest(report *DayReport, digest *DayDigest) *DayDigest {
 	digest.TopicBriefs = normalizeTopicBriefs(report, digest.TopicBriefs)
 	digest.Coverage = normalizeCoverage(report, digest.Coverage)
 	digest.PushBrief.WeatherLine = strings.TrimSpace(digest.PushBrief.WeatherLine)
+	digest.PushBrief.Outfit = strings.TrimSpace(digest.PushBrief.Outfit)
 	digest.PushBrief.Overview = strings.TrimSpace(digest.PushBrief.Overview)
 	digest.PushBrief.ImportantNews = normalizeDigestItems(report, digest.PushBrief.ImportantNews)
 	digest.PushBrief.KeywordBriefs = normalizeKeywordBriefs(report, digest.PushBrief.KeywordBriefs)
@@ -239,27 +243,17 @@ func buildDailyPushMarkdown(report *DayReport, reportLink string) string {
 	}
 
 	pushBrief := report.Digest.PushBrief
-	md.AddContent(pushWeatherLine(report, pushBrief.WeatherLine, greetingTip(report, time.Now())))
+	tip := pushBrief.Outfit
+	if tip == "" {
+		tip = greetingTip(report, time.Now())
+	}
+	md.AddContent(pushWeatherLine(report, pushBrief.WeatherLine, tip))
 
 	md.AddTitle("今日概览", 3)
 	if overview := strings.TrimSpace(pushBrief.Overview); overview != "" {
 		md.AddContent(overview)
 	} else {
 		md.AddContent("今日概览生成失败，请打开完整日报查看。")
-	}
-
-	md.AddTitle("重要新闻", 3)
-	importantNewsDone := false
-	for _, item := range pushBrief.ImportantNews {
-		line := formatDigestItemLine(item.Title, item.Summary)
-		if line == "" {
-			continue
-		}
-		md.AddList(line, 1)
-		importantNewsDone = true
-	}
-	if !importantNewsDone {
-		md.AddList("重要新闻生成失败，请打开完整日报查看。", 1)
 	}
 
 	md.AddTitle("关注关键词", 3)
@@ -280,21 +274,6 @@ func buildDailyPushMarkdown(report *DayReport, reportLink string) string {
 	// 空一行把链接和上面的列表隔开（列表后面直接跟文字会被当成列表的延续）
 	md.AddMd("\n" + reportLink + "\n")
 	return md.ToStr()
-}
-
-func formatDigestItemLine(title, summary string) string {
-	title = strings.TrimSpace(title)
-	summary = strings.TrimSpace(summary)
-	switch {
-	case title == "" && summary == "":
-		return ""
-	case title == "":
-		return summary
-	case summary == "":
-		return title
-	default:
-		return fmt.Sprintf("%s：%s", title, summary)
-	}
 }
 
 // keywordPushFallback 区分"搜索失败"和"确实没有新动态"。
