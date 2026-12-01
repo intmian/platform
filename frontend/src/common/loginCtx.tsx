@@ -1,5 +1,5 @@
 import {createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState} from "react";
-import {checkLogin, LoginInfoData, logout as apiLogout, onAuthLost, setAuthKnownGood} from "./api";
+import {checkAuth, LoginInfoData, logout as apiLogout, onAuthLost, setAuthKnownGood} from "./api";
 
 // 登录状态。外壳（shell/AuthGate）保证应用页面渲染时一定已经登录，
 // 所以应用里只需要读用户名、判断权限，不用再管登录框。
@@ -76,22 +76,42 @@ export function LoginProvider({children}: { children: ReactNode }) {
         setAuthKnownGood(next.isValid());
     }, []);
 
+    // 复查没拿到明确答复（多半是刚切回前台、网络还没恢复）时，保持现状，稍后重试
+    const retryTimer = useRef<number | undefined>(undefined);
+    const retryCount = useRef(0);
+
     const recheck = useCallback(async () => {
-        apply(await checkLogin());
+        window.clearTimeout(retryTimer.current);
+        const ret = await checkAuth();
+        if (ret.kind !== 'unknown') {
+            retryCount.current = 0;
+            apply(ret.kind === 'in' ? ret.data : null);
+            return;
+        }
+        const n = retryCount.current++;
+        if (!infoRef.current.init && n >= 3) {
+            // 冷启动连着几次都连不上：先显示锁屏（总比一直白屏好），后台继续重试
+            setInfo(LoginInfo.from(null));
+        }
+        retryTimer.current = window.setTimeout(() => recheck(), Math.min(1000 * 2 ** n, 30_000));
     }, [apply]);
 
     useEffect(() => {
         recheck();
         // 请求层发现掉线
         const off = onAuthLost(() => setSessionLost(true));
-        // 回到前台时复查一次（后端会顺便续期）；不再定时轮询
+        // 回到前台、网络恢复时复查一次（后端会顺便续期）；不再定时轮询
         const onVisible = () => {
             if (document.visibilityState === "visible") recheck();
         };
+        const onOnline = () => recheck();
         document.addEventListener("visibilitychange", onVisible);
+        window.addEventListener("online", onOnline);
         return () => {
             off();
+            window.clearTimeout(retryTimer.current);
             document.removeEventListener("visibilitychange", onVisible);
+            window.removeEventListener("online", onOnline);
         };
     }, [recheck]);
 

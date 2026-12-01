@@ -42,8 +42,9 @@ function probeAuth() {
     const now = Date.now();
     if (now - lastAuthProbe < 10_000) return;
     lastAuthProbe = now;
-    checkLogin().then((info) => {
-        if (info === null && authKnownGood) {
+    checkAuth().then((ret) => {
+        // 只有后端明确回答“没登录”才算掉线；网络没通、网关报错都不算
+        if (ret.kind === 'out' && authKnownGood) {
             authKnownGood = false;
             authLostListeners.forEach((l) => l());
         }
@@ -101,15 +102,29 @@ export interface LoginInfoData {
     ValidTime: number;
 }
 
+// 复查登录的三种结果。unknown = 没拿到后端的明确答复（网络错误、5xx、网关返回的错误页），
+// 典型场景是 iPhone 上从后台切回来的头一两秒网络还没恢复，请求直接失败。
+// 这种情况绝不能当成掉线，否则会无故弹出锁屏。
+export type AuthCheck =
+    | { kind: 'in'; data: LoginInfoData }
+    | { kind: 'out' }
+    | { kind: 'unknown' };
+
 // 不走 request，避免和掉线探测互相触发
-export async function checkLogin(): Promise<LoginInfoData | null> {
+export async function checkAuth(): Promise<AuthCheck> {
+    let response: Response;
     try {
-        const response = await fetch(API_BASE + '/check', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
-        if (!response.ok) return null;
-        const json = await response.json();
-        return json.code === 0 ? json.data as LoginInfoData : null;
+        response = await fetch(API_BASE + '/check', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: '{}'});
     } catch {
-        return null;
+        return {kind: 'unknown'};
+    }
+    if (response.status === 401 || response.status === 403) return {kind: 'out'};
+    if (!response.ok) return {kind: 'unknown'};
+    try {
+        const json = await response.json();
+        return json.code === 0 ? {kind: 'in', data: json.data as LoginInfoData} : {kind: 'out'};
+    } catch {
+        return {kind: 'unknown'};
     }
 }
 
