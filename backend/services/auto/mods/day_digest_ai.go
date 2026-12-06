@@ -126,22 +126,18 @@ func buildDayDigestPrompt(input dayDigestPromptInput) string {
 只返回一个 JSON 对象，不要代码块或解释：
 {"overview":"string","outfit":"string","news":[{"title":"string","summary":"string","refs":["bbc:0"]}]}
 
-overview（今日概览）：
-- 150-220 字，一段话，2-4 句。先讲当天最重要的一两件事，再用一两句带过其他值得知道的动态。
-- 直接讲发生了什么，像新闻导语。不要写"本轮新闻""BBC 和纽约时报报道了""新闻主要集中在"这类描述来源或输入的话，也不要出现媒体名。
-- 示意格式（内容是虚构的，不要照抄）："美联储宣布降息 25 个基点，为年内第二次，并暗示后续节奏会放缓；欧洲市场随之走高。中东方面，停火谈判在开罗重启，但双方在撤军时间表上仍有分歧。另外，日本首相宣布提前解散众院，大选定于下月举行。"
+overview（今日概览，放在推送里）：
+读者靠这一段扫一眼今天有哪些要紧新闻，感兴趣的再点进日报细看。所以要有筛选：挑出最重要的 5-7 件事，按重要性排，不重要的不写。300-400 字，可以分几段。每件事用一两句讲清楚，必要时补半句背景。用自然的中文来写，读起来轻松一点，不要像翻译稿。不要出现媒体名。最要紧的放最前面：有人员伤亡的、战争和安全相关的、和中国直接相关的优先；评论和分析文章不算要闻。
 
-outfit（穿衣建议）：
-- 读者是 28 岁男性。根据输入里的 weather（当天白天/夜间天气、最低/最高气温、风力、湿度）给一句今天具体穿什么的建议，不超过 20 字，口语化，比如"卫衣外面套件薄夹克，晚上会凉"。
-- 有雨雪、大风或温差大时顺带提醒（带伞、防风、早晚加衣）。没有 weather 时返回空字符串。
+news（重要新闻，在日报页里显示）：
+6-10 条，按重要性排。title 不超过 18 字；summary 60-100 字，补充概览里没有的细节，不要重复概览的句子，同样用自然的中文写。refs 写这条依据的输入 ref（bbc:n 或 nyt:n）。
 
-news（重要新闻）：
-- 6-10 条，按重要性从高到低排。同一件事的多篇报道合成一条。
-- title 不超过 18 字，直接说事实，不加"重磅""突发"之类的修饰；summary 不超过 60 字，补充关键细节。
-- summary 要和 title 对得上：title 里的主角和事件，summary 里要讲到；外媒原句要改成通顺的中文，写清谁对谁做了什么，不要直译。
-- refs 写这条依据的输入 ref（bbc:n 或 nyt:n），只能用输入里有的。
+outfit：
+读者是 28 岁男性，根据 weather 给一句不超过 20 字的穿衣建议，口语化。没有 weather 时返回空字符串。
 
-通用：语言克制准确，不评价，不编造输入里没有的事实。
+不要写"报道称""据称""被描述为"这类交代来源的话。
+只有姓的人要写清身份，说明他是做什么的。
+不要编造输入里没有的事实。
 
 新闻输入：
 ` + string(payload)
@@ -183,7 +179,7 @@ func expandDayDigest(report *DayReport, out dayDigestAIOutput) *DayDigest {
 		news = append(news, DigestItem{Title: item.Title, Summary: item.Summary, SourceRefs: item.Refs})
 	}
 	news = normalizeDigestItems(report, news)
-	overview := strings.TrimSpace(out.Overview)
+	overview := normalizeOverviewParagraphs(out.Overview)
 
 	// 推送只放概览和关键词，重要新闻只在完整日报页里看。
 	return &DayDigest{
@@ -195,6 +191,19 @@ func expandDayDigest(report *DayReport, out dayDigestAIOutput) *DayDigest {
 		Overview:      overview,
 		ImportantNews: news,
 	}
+}
+
+// normalizeOverviewParagraphs 把概览的分段统一成空行分隔：模型有时只用单个换行分段，
+// 推送的 markdown 里单个换行不一定会断段，空行才稳定；日报页按换行切段，两种都能显示。
+func normalizeOverviewParagraphs(overview string) string {
+	lines := strings.Split(overview, "\n")
+	paragraphs := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			paragraphs = append(paragraphs, line)
+		}
+	}
+	return strings.Join(paragraphs, "\n\n")
 }
 
 func validateDayDigest(report *DayReport, digest *DayDigest) (*DayDigest, error) {

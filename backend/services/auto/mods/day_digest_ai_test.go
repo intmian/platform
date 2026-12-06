@@ -191,3 +191,17 @@ func TestGenerateDayDigestSummarySetupFailureSetsFallback(t *testing.T) {
 		t.Fatalf("expected deterministic failure summary, got %q", report.Summary)
 	}
 }
+
+func TestGenerateDayDigestNormalizesOverviewParagraphs(t *testing.T) {
+	report := sampleDigestReport()
+	reply := `{"overview":"第一段。\n第二段。\n\n\n 第三段。 ","news":[{"title":"t","summary":"s","refs":["nyt:0"]}]}`
+	chat := &fakeDigestChat{replies: []string{reply}}
+	got, err := generateDayDigest(report, chat)
+	if err != nil {
+		t.Fatalf("generateDayDigest error = %v", err)
+	}
+	want := "第一段。\n\n第二段。\n\n第三段。"
+	if got.Overview != want || got.PushBrief.Overview != want {
+		t.Fatalf("overview paragraphs = %q / %q, want %q", got.Overview, got.PushBrief.Overview, want)
+	}
+}

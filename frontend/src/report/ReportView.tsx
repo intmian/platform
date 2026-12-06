@@ -74,7 +74,7 @@ function WeatherStrip({report}: { report: ReportData }) {
 
 // ---------- 概览 ----------
 
-// 概览直接显示全文（提示词限制了 150 字以内，不需要折叠）
+// 概览直接显示全文（提示词要求 300-400 字、可分段，不需要折叠），按换行切成段落
 function Overview({text}: { text: string }) {
     const paragraphs = text.split("\n").map(p => p.trim()).filter(Boolean);
     return <div className="rp-overview">
