@@ -1,6 +1,6 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {Button, Dropdown, Empty, Input, message, Popover, Spin, theme, Tooltip} from "antd";
-import {AimOutlined, DownOutlined, FlagFilled, MoreOutlined, PlusOutlined, ReloadOutlined, RightOutlined} from "@ant-design/icons";
+import {FlagFilled, MoreOutlined, PlusOutlined, ReloadOutlined, RightOutlined} from "@ant-design/icons";
 import dayjs, {Dayjs} from "dayjs";
 import {GroupType, PRoutineNode} from "./net/protocal";
 import {
@@ -13,7 +13,7 @@ import {
     sendSetGroupFavorite,
     sendSetTaskDone,
 } from "./net/send_back";
-import {aggregate, leafState, Model, nextDone, nodeKey, toggleLeaves, undoNodes, VNode, withOwnerSync} from "./routineModel";
+import {aggregate, Model, nextDone, nodeKey, toggleLeaves, undoNodes, VNode, withOwnerSync} from "./routineModel";
 import {shortDate, todayStr} from "./routineRule";
 import {aheadToast, CheckValue, RoutineCheck} from "./RoutineParts";
 import {LocateTarget} from "./locate";
@@ -42,9 +42,9 @@ import {reportSaveFailed, trackSave} from "./saveStatus";
  * 关注页：只看收藏的清单（整个分组或其中一栏）。
  * - 上半部分从收藏里挑出带日期的事。主栏按逾期、今天、进行中分段；旁边按天列出接下来 7 天。
  *   没设日期的任务（常开着的、持续进行的）不进上半部分，只在下面的收藏卡片里。
- * - 下半部分是收藏卡片，只列上面没出现过的未完成项，底部注明有几项在上面。
- * - 行下面的来源文字可以点，跳到它在清单里的原位置。
- * 宽屏主栏和日程左右并排、收藏卡片三列铺开；窄屏都是单列往下排。
+ * - 下半部分是收藏磁贴：只是去清单的入口，带一句状态，不列事项。
+ * - 上半部分每行最右边的箭头、行下面的来源文字都能跳到它在清单里的原位置。
+ * 宽屏主栏和日程左右并排；窄屏单列往下排。
  * 数据一次请求拿全（getOverview），勾选先改界面再发请求，失败退回。
  */
 
@@ -306,14 +306,6 @@ export default function Overview(props: OverviewProps) {
     const mainEmpty = BANDS.every((b) => focus[b.key].length === 0);
     const t0 = dayjs(today);
 
-    // 上面已经列出的事，收藏卡片里不再重复
-    const shownTasks = new Set<number>();
-    const shownLeaves = new Set<number>();
-    (Object.values(focus) as FocusItem[][]).forEach((list) => list.forEach((it) => {
-        if (it.kind === 'task') shownTasks.add(it.ot.Task.ID);
-        else it.owner.ownLeaves.forEach((l) => shownLeaves.add(l.task.ID));
-    }));
-
     const jump = (it: FocusItem) => it.kind === 'task'
         ? props.onOpenGroup(it.group, {taskID: it.ot.Task.ID, subGroupID: it.ot.SubGroupID})
         : props.onOpenGroup(it.group, it.target);
@@ -364,26 +356,18 @@ export default function Overview(props: OverviewProps) {
             </div>
             {favorites.length === 0
                 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="收藏清单或其中一栏，带日期的事会排到上面"/>
-                : <div className="ov-board">
+                : <div className="ov-tiles">
                     {favorites.map((f) => {
                         const g = f.group;
-                        const head = {
-                            foldKey: f.key,
-                            title: f.subGroup ? (f.subGroup.Title || g.Title) : g.Title,
-                            path: f.subGroup ? [...(g.Path ?? []), g.Title] : (g.Path ?? []),
-                            onOpen: () => props.onOpenGroup(g, f.subGroup ? {subGroupID: f.subGroup.ID} : undefined),
-                            onJump: (target: LocateTarget) => props.onOpenGroup(g, target),
-                            onUnfavorite: () => setFavorite(g, f.subGroup?.ID ?? 0, false),
-                        };
-                        if (g.Type === GroupType.Routine) {
-                            return <RoutineCard key={f.key} head={head} model={models.get(g.GroupID)!} onlySubGroup={f.subGroup?.ID ?? 0} today={today}
-                                                hidden={shownLeaves} onToggle={(leaves) => toggleRoutine(g.GroupID, leaves)}/>;
-                        }
-                        return <BoardCard key={f.key} head={head} today={t0}
-                                          subGroups={allSubGroups.filter((s) => f.subGroup ? s.ID === f.subGroup.ID : s.GroupID === g.GroupID)}
-                                          single={!!f.subGroup}
-                                          tasks={(data.Tasks ?? []).filter((t) => t.GroupID === g.GroupID)}
-                                          hidden={shownTasks} touched={touched} onDone={setTaskDone}/>;
+                        const status = g.Type === GroupType.Routine
+                            ? routineStatus(models.get(g.GroupID), f.subGroup?.ID ?? 0)
+                            : boardStatus((data.Tasks ?? []).filter((t) => t.GroupID === g.GroupID && (!f.subGroup || t.SubGroupID === f.subGroup.ID)), t0);
+                        return <FavTile key={f.key}
+                                        title={f.subGroup ? (f.subGroup.Title || g.Title) : g.Title}
+                                        path={f.subGroup ? [...(g.Path ?? []), g.Title] : (g.Path ?? [])}
+                                        status={status}
+                                        onOpen={() => props.onOpenGroup(g, f.subGroup ? {subGroupID: f.subGroup.ID} : undefined)}
+                                        onUnfavorite={() => setFavorite(g, f.subGroup?.ID ?? 0, false)}/>;
                     })}
                 </div>}
         </section>
@@ -397,12 +381,15 @@ function TimingTag(props: { timing: Timing }) {
     return <span className={`ov-tag ov-tag-${props.timing.tone}`}>{props.timing.label}</span>;
 }
 
-/** 收藏卡片行尾的定位按钮：鼠标移上去才出现，触屏不显示（卡片头有打开清单的按钮）。 */
-function JumpBtn(props: { onClick: () => void }) {
-    return <span className="ov-jump" title="去清单里的原位置" onClick={(e) => {
+/**
+ * 上半部分每一行最右边的跳转按钮：一直显示（触屏也是），点了去清单里的原位置并闪一下。
+ * 它在可勾选的标题带里，所以要拦住点击，不然会顺带勾掉这一行。胶囊不单独跳转。
+ */
+function RowJump(props: { onClick: () => void }) {
+    return <span className="ov-row-jump" title="去清单里的原位置" onClick={(e) => {
         e.stopPropagation();
         props.onClick();
-    }}><AimOutlined/></span>;
+    }}><RightOutlined/></span>;
 }
 
 // 关注页上半部分的行：只有上面“圆圈 + 标题 + 右侧标签”这一条（ov-row-head）能点来勾选；
@@ -422,6 +409,7 @@ function TaskRow(props: { item: TaskItem, onDone: (ot: OverviewTask, done: boole
                 {t.Title}
             </div>
             <TimingTag timing={timing}/>
+            <RowJump onClick={props.onJump}/>
         </div>
         <div className="ov-row-below">
             <a className="ov-row-src" onClick={props.onJump}>{groupPath(group)}</a>
@@ -454,6 +442,7 @@ function RoutineRow(props: { item: RoutineItem, onToggle: (leaves: VNode[]) => v
                 {multi && <span className="ov-row-progress">{done}/{act.length}</span>}
             </div>
             <TimingTag timing={timing}/>
+            <RowJump onClick={props.onJump}/>
         </div>
         <div className="ov-row-below">
             <a className="ov-row-src" onClick={props.onJump}>{groupPath(group)}</a>
@@ -558,176 +547,56 @@ function FavPicker(props: { candidates: FavCandidate[], onPick: (c: FavCandidate
     </Popover>;
 }
 
-function useFold(foldKey: string): [boolean, (v: boolean) => void] {
-    const key = `todone:overview:fold:${foldKey}`;
-    const [folded, setFolded] = useState<boolean>(() => {
-        try {
-            return localStorage.getItem(key) === '1';
-        } catch {
-            return false;
-        }
-    });
-    const set = (v: boolean) => {
-        setFolded(v);
-        try {
-            localStorage.setItem(key, v ? '1' : '0');
-        } catch {
-            // 忽略存储失败
-        }
-    };
-    return [folded, set];
+/** 收藏磁贴上的一句状态，按轻重取一条：逾期 > 今天 > 待做 > 做完 / 没开始。 */
+interface FavStatus {
+    text: string
+    tone: 'error' | 'warning' | 'plain' | 'done' | 'muted'
 }
 
-/** 卡片头需要的信息：整个分组或某个子分组都用这一份。 */
-interface CardHeadInfo {
-    foldKey: string
-    title: string
-    path: string[]
-    onOpen: () => void
-    onJump: (target: LocateTarget) => void
-    onUnfavorite: () => void
+function boardStatus(tasks: OverviewTask[], today: Dayjs): FavStatus {
+    const left = tasks.filter((t) => !t.Task.Done);
+    if (left.length === 0) return {text: tasks.length ? '都做完了' : '没有任务', tone: tasks.length ? 'done' : 'muted'};
+    const buckets = left.map((t) => taskTiming(t.Task, today)?.bucket);
+    const overdue = buckets.filter((b) => b === 'overdue').length;
+    if (overdue) return {text: `${overdue} 项逾期`, tone: 'error'};
+    const todayN = buckets.filter((b) => b === 'today').length;
+    if (todayN) return {text: `今天 ${todayN} 项`, tone: 'warning'};
+    return {text: `${left.length} 项待办`, tone: 'plain'};
 }
 
-function CardHead(props: { head: CardHeadInfo, folded: boolean, onFold: () => void, meta: React.ReactNode }) {
-    const {head} = props;
-    return <div className="ov-card-head">
-        <span className="ov-card-fold" onClick={props.onFold}>{props.folded ? <RightOutlined/> : <DownOutlined/>}</span>
-        <div className="ov-card-name" onClick={props.onFold}>
-            <span className="ov-card-title">{head.title}</span>
-            {head.path.length > 0 && <span className="ov-card-path">{head.path.join(' / ')}</span>}
+function routineStatus(model: Model | undefined, onlySubGroup: number): FavStatus {
+    if (!model) return {text: '', tone: 'muted'};
+    const leaves = onlySubGroup ? model.sgs.filter((s) => s.sg.ID === onlySubGroup).flatMap((s) => s.leaves) : model.leaves;
+    const agg = aggregate(leaves);
+    if (agg.overdue) return {text: `${agg.overdue} 项逾期`, tone: 'error'};
+    if (agg.today) return {text: `今天 ${agg.today} 项`, tone: 'warning'};
+    const left = agg.total - agg.done;
+    if (left) return {text: `${left} 项待做`, tone: 'plain'};
+    if (agg.total) return {text: '都做完了', tone: 'done'};
+    if (agg.waiting) return {text: agg.nextStart ? `${shortDate(agg.nextStart)} 开始` : '还没开始', tone: 'muted'};
+    return {text: '空清单', tone: 'muted'};
+}
+
+/**
+ * 收藏磁贴：只是去清单的入口，整块点一下就打开（收藏的是一栏就定位到那一栏）。
+ * 不列事项，只给一句状态，看一眼知道要不要点进去。取消收藏在右上角的 ⋯ 里，免得点磁贴时误触。
+ */
+function FavTile(props: { title: string, path: string[], status: FavStatus, onOpen: () => void, onUnfavorite: () => void }) {
+    const {status} = props;
+    return <div className="ov-tile" role="link" tabIndex={0} onClick={props.onOpen}
+                onKeyDown={(e) => e.key === 'Enter' && props.onOpen()}>
+        <div className="ov-tile-top">
+            <span className="ov-tile-title">{props.title}</span>
+            <span onClick={(e) => e.stopPropagation()}>
+                <Dropdown trigger={['click']} menu={{items: [{key: 'unfav', label: '取消收藏', onClick: props.onUnfavorite}]}}>
+                    <span className="ov-tile-more"><MoreOutlined/></span>
+                </Dropdown>
+            </span>
         </div>
-        <span className="ov-card-meta">{props.meta}</span>
-        <Tooltip title="打开清单">
-            <Button size="small" type="text" icon={<AimOutlined/>} onClick={head.onOpen}/>
-        </Tooltip>
-        <Dropdown trigger={['click']} menu={{
-            items: [
-                {key: 'unfav', label: '取消收藏', onClick: head.onUnfavorite},
-            ],
-        }}>
-            <Button size="small" type="text" icon={<MoreOutlined/>}/>
-        </Dropdown>
-    </div>;
-}
-
-function BoardCard(props: {
-    head: CardHeadInfo
-    today: Dayjs
-    subGroups: { ID: number, Title: string }[]
-    single: boolean // 只收藏了一个子分组：卡片标题就是它，不再显示小标题
-    tasks: OverviewTask[]
-    hidden: Set<number> // 上面已经列出的任务
-    touched: Set<string>
-    onDone: (ot: OverviewTask, done: boolean) => void
-}) {
-    const [folded, setFolded] = useFold(props.head.foldKey);
-    const sgIDs = new Set(props.subGroups.map((sg) => sg.ID));
-    const visible = props.tasks.filter((t) => sgIDs.has(t.SubGroupID) && (!t.Task.Done || props.touched.has(`t${t.Task.ID}`)));
-    const left = visible.filter((t) => !t.Task.Done).length;
-    const above = visible.filter((t) => props.hidden.has(t.Task.ID)).length;
-    const blocks = props.subGroups.map((sg) => {
-        const list = visible.filter((t) => t.SubGroupID === sg.ID);
-        const kids = new Map<number, OverviewTask[]>();
-        list.forEach((t) => kids.set(t.Task.ParentID, [...(kids.get(t.Task.ParentID) ?? []), t]));
-        kids.forEach((arr) => arr.sort((a, b) => a.Task.Index - b.Task.Index));
-        const rows: { ot: OverviewTask, depth: number }[] = [];
-        // 上面列过的任务不显示，它的子任务提到它的位置
-        const walk = (parent: number, depth: number) => (kids.get(parent) ?? []).forEach((ot) => {
-            if (props.hidden.has(ot.Task.ID)) {
-                walk(ot.Task.ID, depth);
-                return;
-            }
-            rows.push({ot, depth});
-            walk(ot.Task.ID, depth + 1);
-        });
-        walk(0, 0);
-        return {sg, rows};
-    }).filter((b) => b.rows.length > 0);
-
-    return <div className="ov-card">
-        <CardHead head={props.head} folded={folded} onFold={() => setFolded(!folded)} meta={left || '都做完了'}/>
-        {!folded && <div className="ov-card-body">
-            {blocks.length === 0 && above === 0 && <div className="ov-card-empty">没有未完成的任务</div>}
-            {blocks.map(({sg, rows}) => <div key={sg.ID} className="ov-block">
-                {!props.single && (blocks.length > 1 || sg.Title) ? <div className="ov-block-title">{sg.Title}</div> : null}
-                {rows.map(({ot, depth}) => {
-                    const t = ot.Task;
-                    const timing = taskTiming(t, props.today);
-                    const flagged = !!t.Tags?.includes(FLAG_TAG);
-                    return <div key={t.ID} className={`ov-subrow ${t.Done ? 'ov-row-done' : ''}`} style={{paddingLeft: 4 + depth * 22}}
-                                onClick={() => props.onDone(ot, !t.Done)}>
-                        <RoutineCheck value={t.Done ? 'on' : 'off'} size={18}/>
-                        <span className="ov-subrow-title">
-                            {flagged && <FlagFilled className="ov-flag"/>}
-                            {t.Title}
-                        </span>
-                        {timing && <TimingTag timing={timing}/>}
-                        <JumpBtn onClick={() => props.head.onJump({taskID: t.ID, subGroupID: ot.SubGroupID})}/>
-                    </div>;
-                })}
-            </div>)}
-            {above > 0 && <div className="ov-card-above">{above} 项在上面</div>}
-        </div>}
-    </div>;
-}
-
-function RoutineCard(props: {
-    head: CardHeadInfo
-    model: Model
-    onlySubGroup: number // 只收藏了这一栏；0 表示整个清单
-    today: string
-    hidden: Set<number> // 上面已经列出的事项
-    onToggle: (leaves: VNode[]) => void
-}) {
-    const [folded, setFolded] = useFold(props.head.foldKey);
-    const {model} = props;
-    const sgs = props.onlySubGroup ? model.sgs.filter((s) => s.sg.ID === props.onlySubGroup) : model.sgs;
-    const agg = aggregate(props.onlySubGroup ? sgs.flatMap((s) => s.leaves) : model.leaves);
-    const meta = agg.total ? `${agg.done}/${agg.total}` : agg.waiting ? '都还没开始' : '空清单';
-    const above = (props.onlySubGroup ? sgs.flatMap((s) => s.leaves) : model.leaves)
-        .filter((l) => l.active && props.hidden.has(l.task.ID)).length;
-
-    const renderNode = (v: VNode, depth: number): React.ReactNode => {
-        if (v.folder) {
-            const kids = v.children.map((c) => renderNode(c, depth + 1)).filter(Boolean);
-            if (kids.length === 0) return null;
-            return <div key={v.task.ID}>
-                <div className="ov-folder" style={{paddingLeft: 4 + depth * 22}}>{v.task.Title}</div>
-                {kids}
-            </div>;
-        }
-        // 暂不用做的（没开始、之前做完在等下一次）不列：清单页把它们收起来了，这里只看要做的和今天勾的。
-        // 以前之前做完的会打着勾列出来，点一下却是提前完成下一次
-        if (props.hidden.has(v.task.ID) || leafState(v, props.today) === 'rest') return null;
-        const rhythm = v.ownsRhythm && v.owner.view.label;
-        return <div key={v.task.ID} className={`ov-subrow ${v.checked ? 'ov-row-done' : ''}`} style={{paddingLeft: 4 + depth * 22}}
-                    onClick={() => props.onToggle([v])}>
-            <RoutineCheck value={v.checked ? 'on' : 'off'} size={18} optional={v.optional}/>
-            <span className="ov-subrow-title">{v.task.Title}</span>
-            {rhythm && !v.checked && <span className={`ov-tag ov-tag-${v.owner.view.phase === 'overdue' ? 'error' : 'plain'}`}>{rhythm}</span>}
-            <JumpBtn onClick={() => props.head.onJump({taskID: v.task.ID, subGroupID: v.sgID})}/>
-        </div>;
-    };
-
-    return <div className="ov-card">
-        <CardHead head={props.head} folded={folded} onFold={() => setFolded(!folded)} meta={meta}/>
-        {!folded && <div className="ov-card-body">
-            {sgs.map((s) => {
-                const rows = s.roots.map((r) => renderNode(r, 0)).filter(Boolean);
-                if (rows.length === 0) return null;
-                const label = s.ownRule ? s.owner.view.label : '';
-                return <div key={s.sg.ID} className="ov-block">
-                    {(!props.onlySubGroup || label) && <div className="ov-block-title">
-                        {!props.onlySubGroup && s.sg.Title}
-                        {label && <span className="ov-block-rhythm">{label}</span>}
-                    </div>}
-                    {rows}
-                </div>;
-            })}
-            {agg.total === 0 && <div className="ov-card-empty">
-                {agg.nextStart ? `${shortDate(agg.nextStart)} 开始` : '没有进行中的事项'}
-            </div>}
-            {above > 0 && <div className="ov-card-above">{above} 项在上面</div>}
-        </div>}
+        {props.path.length > 0 && <div className="ov-tile-path">{props.path.join(' / ')}</div>}
+        <div className={`ov-tile-status ov-tile-${status.tone}`}>
+            <i/>{status.text}
+            <RightOutlined className="ov-tile-go"/>
+        </div>
     </div>;
 }

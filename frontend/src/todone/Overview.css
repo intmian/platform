@@ -158,8 +158,8 @@
 
 /* ---------- 行 ---------- */
 /* 只有标题这一条（ov-row-head：圆圈到右侧标签）能点来勾选；下面的来源、胶囊区不勾这一行。
-   收藏卡片里的行只有一条标题，整行就是标题带。 */
-.ov-row-head, .ov-subrow {
+   最右边的跳转箭头拦住点击，只跳转不勾选。 */
+.ov-row-head {
     cursor: pointer;
     -webkit-tap-highlight-color: transparent;
 }
@@ -247,8 +247,7 @@
     color: var(--rt-primary) !important;
 }
 
-.ov-row-done .ov-row-title,
-.ov-row-done .ov-subrow-title {
+.ov-row-done .ov-row-title {
     color: var(--rt-text-3);
     text-decoration: line-through;
 }
@@ -408,30 +407,6 @@
     font-weight: 600;
 }
 
-/* 卡片按列往下排，高矮不齐也不留空 */
-.ov-board {
-    columns: 1;
-    column-gap: 14px;
-}
-
-@media (min-width: 700px) {
-    .ov-board {
-        columns: 2;
-    }
-}
-
-@media (min-width: 1100px) {
-    .ov-board {
-        columns: 3;
-    }
-}
-
-.ov-card-above {
-    padding: 6px 4px 2px;
-    font-size: 12px;
-    color: var(--rt-text-3);
-}
-
 @media (max-width: 640px) {
     .ov-root {
         padding-top: 8px;
@@ -542,155 +517,163 @@
     opacity: .5;
 }
 
-/* ---------- 收藏卡片 ---------- */
-.ov-card {
+.ov-picker-sub {
+    padding-left: 24px;
+}
+
+/* 行尾的跳转箭头：常驻，比标题带的悬停底色更明确一点 */
+.ov-row-jump {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin: -3px -6px -3px 0;
+    border-radius: 50%;
+    font-size: 11px;
+    color: var(--rt-text-3);
+    transition: color .15s, background .15s;
+}
+
+.ov-row-jump:hover {
+    color: var(--rt-primary);
+    background: var(--rt-primary-bg);
+}
+
+/* ---------- 收藏磁贴 ---------- */
+.ov-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+    gap: 12px;
+}
+
+@media (max-width: 640px) {
+    .ov-tiles {
+        grid-template-columns: 1fr 1fr;
+        gap: 10px;
+    }
+}
+
+.ov-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    padding: 12px 12px 10px 14px;
     background: var(--rt-card);
     border: 1px solid var(--rt-border);
     border-radius: var(--rt-radius);
     box-shadow: 0 1px 2px rgba(0, 0, 0, .03), 0 4px 16px -8px rgba(0, 0, 0, .08);
-    overflow: hidden;
-    break-inside: avoid;
-    margin-bottom: 14px;
-}
-
-.ov-card-head {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 10px 8px 10px 10px;
-}
-
-.ov-card-fold {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 22px;
-    height: 22px;
-    font-size: 10px;
-    color: var(--rt-text-3);
     cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    transition: transform .2s var(--rt-ease), box-shadow .2s, border-color .2s;
 }
 
-.ov-card-name {
+.ov-tile:hover {
+    border-color: var(--rt-primary);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, .03), 0 8px 22px -10px rgba(0, 0, 0, .16);
+}
+
+.ov-tile:active {
+    transform: scale(.98);
+}
+
+.ov-tile-top {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+}
+
+.ov-tile-title {
     flex: 1;
     min-width: 0;
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-    cursor: pointer;
-    overflow: hidden;
-}
-
-.ov-card-title {
     font-size: 15px;
     font-weight: 600;
+    line-height: 22px;
+    overflow: hidden;
+    text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.ov-card-path {
+.ov-tile-more {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    margin: -2px -6px 0 0;
+    border-radius: 6px;
+    color: var(--rt-text-3);
+}
+
+.ov-tile-more:hover {
+    color: var(--rt-text);
+    background: var(--rt-fill-2);
+}
+
+.ov-tile-path {
     font-size: 12px;
+    line-height: 18px;
     color: var(--rt-text-3);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-.ov-card-meta {
-    flex: none;
-    font-size: 12px;
-    color: var(--rt-text-3);
-    font-variant-numeric: tabular-nums;
-    margin-right: 2px;
-}
-
-.ov-card-body {
-    padding: 0 12px 10px 14px;
-}
-
-.ov-card-empty {
-    padding: 6px 4px 4px;
-    font-size: 13px;
-    color: var(--rt-text-3);
-}
-
-.ov-block + .ov-block {
-    margin-top: 8px;
-}
-
-.ov-block-title {
+.ov-tile-status {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: var(--rt-text-3);
-    padding: 6px 4px 2px;
-}
-
-.ov-block-rhythm {
-    color: var(--rt-text-4);
-}
-
-.ov-folder {
+    gap: 6px;
+    margin-top: auto; /* 同一排磁贴有的没有目录行，状态都贴底对齐 */
+    padding-top: 8px;
     font-size: 13px;
-    color: var(--rt-text-2);
-    padding-top: 6px;
-    padding-bottom: 2px;
-}
-
-.ov-subrow {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-height: 36px;
-    padding-right: 4px;
-    border-radius: 8px;
-    transition: background .2s;
-}
-
-.ov-subrow:hover {
-    background: var(--rt-fill);
-}
-
-.ov-subrow-title {
-    flex: 1;
-    min-width: 0;
-    font-size: 14px;
     line-height: 20px;
-    word-break: break-word;
+    color: var(--rt-text-2);
+    font-variant-numeric: tabular-nums;
 }
 
-.ov-picker-sub {
-    padding-left: 24px;
-}
-
-/* 行尾的定位按钮：鼠标移到这一行才显示；触屏没有悬停，一直淡淡地显示 */
-.ov-jump {
+.ov-tile-status i {
     flex: none;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    border-radius: 6px;
-    font-size: 13px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--rt-text-4);
+}
+
+.ov-tile-error {
+    color: var(--rt-error);
+}
+
+.ov-tile-error i {
+    background: var(--rt-error);
+}
+
+.ov-tile-warning {
+    color: var(--rt-warning);
+}
+
+.ov-tile-warning i {
+    background: var(--rt-warning);
+}
+
+.ov-tile-plain i {
+    background: var(--rt-primary);
+}
+
+.ov-tile-done, .ov-tile-muted {
     color: var(--rt-text-3);
-    cursor: pointer;
-    opacity: 0;
-    transition: opacity .15s, color .15s, background .15s;
 }
 
-.ov-subrow:hover .ov-jump {
-    opacity: 1;
+.ov-tile-go {
+    margin-left: auto;
+    font-size: 10px;
+    color: var(--rt-text-4);
+    transition: color .2s, transform .2s var(--rt-ease);
 }
 
-.ov-jump:hover {
+.ov-tile:hover .ov-tile-go {
     color: var(--rt-primary);
-    background: var(--rt-primary-bg);
+    transform: translateX(2px);
 }
-
-@media (hover: none) {
-    .ov-jump {
-        display: none;
-    }
-}
-
