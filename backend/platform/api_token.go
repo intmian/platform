@@ -20,7 +20,8 @@ import (
 
 // API 令牌：给 CLI / AI 用的长期凭证，请求头 `Authorization: Bearer plt_...`。
 // 令牌只是“换一种方式证明我是这个用户”，权限默认跟随账号当前的权限（账号加了权限令牌也跟着有），
-// 也可以在令牌上收窄成账号权限的子集。库里只存哈希，原文只在生成时返回一次。
+// 也可以在令牌上收窄成账号权限的子集。
+// 已拍板：原文也存下来，列表里随时能看能复制（个人项目，方便优先）；鉴权查找仍走哈希。
 // 令牌不能管理令牌（管理接口只认网页登录的 cookie）。
 
 const (
@@ -37,6 +38,8 @@ type apiTokenRecord struct {
 	Name string
 	User string
 	Hash string
+	// Token 是原文，列表里直接展示；早期只存了哈希的令牌这里为空
+	Token string `json:",omitempty"`
 	// Hint 是令牌原文的前几位，方便在列表里认出是哪个
 	Hint string
 	// Permissions 为空表示跟随账号权限；非空时取它和账号权限的交集
@@ -50,6 +53,7 @@ type apiTokenRecord struct {
 type apiTokenView struct {
 	ID          string
 	Name        string
+	Token       string
 	Hint        string
 	Permissions []string
 	CreatedAt   int64
@@ -59,7 +63,7 @@ type apiTokenView struct {
 }
 
 func (r apiTokenRecord) view() apiTokenView {
-	return apiTokenView{ID: r.ID, Name: r.Name, Hint: r.Hint, Permissions: r.Permissions,
+	return apiTokenView{ID: r.ID, Name: r.Name, Token: r.Token, Hint: r.Hint, Permissions: r.Permissions,
 		CreatedAt: r.CreatedAt, ExpireAt: r.ExpireAt, LastUsedAt: r.LastUsedAt, LastUsedIP: r.LastUsedIP}
 }
 
@@ -333,6 +337,7 @@ func (m *webMgr) apiTokenCreate(c *gin.Context) {
 		Name:        req.Name,
 		User:        user,
 		Hash:        hashApiToken(raw),
+		Token:       raw,
 		Hint:        raw[:len(apiTokenPrefix)+4],
 		Permissions: req.Permissions,
 		CreatedAt:   now,

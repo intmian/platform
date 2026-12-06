@@ -1,6 +1,6 @@
 import {useEffect, useState} from "react";
-import {Alert, Button, Empty, Flex, Input, message, Modal, Popconfirm, Radio, Select, Space, Spin, Tag, Typography} from "antd";
-import {CopyOutlined, DeleteOutlined, EditOutlined, KeyOutlined, PlusOutlined} from "@ant-design/icons";
+import {Button, Empty, Flex, Input, message, Modal, Popconfirm, Radio, Select, Space, Spin, Tag, Typography} from "antd";
+import {DeleteOutlined, EditOutlined, KeyOutlined, PlusOutlined} from "@ant-design/icons";
 import dayjs from "dayjs";
 import TagInput from "../../common/TagInput";
 import {ApiToken, createApiToken, deleteApiToken, listApiTokens, updateApiToken} from "./apiTokenApi";
@@ -51,7 +51,7 @@ function PermissionPicker({accountPermissions, follow, onFollowChange, value, on
 
 function CreateModal({accountPermissions, onCreated, onCancel}: {
     accountPermissions: string[];
-    onCreated: (record: ApiToken, raw: string) => void;
+    onCreated: (record: ApiToken) => void;
     onCancel: () => void;
 }) {
     const [name, setName] = useState("");
@@ -64,7 +64,7 @@ function CreateModal({accountPermissions, onCreated, onCancel}: {
         setLoading(true);
         try {
             const ret = await createApiToken(name.trim(), permissions, expireDays);
-            onCreated(ret.Record, ret.Token);
+            onCreated(ret.Record);
         } catch (e) {
             message.error("生成失败" + errText(e));
             setLoading(false);
@@ -81,29 +81,6 @@ function CreateModal({accountPermissions, onCreated, onCancel}: {
                 <span>有效期</span>
                 <Select value={expireDays} onChange={setExpireDays} options={EXPIRE_OPTIONS} style={{width: 120}}/>
             </Flex>
-        </Space>
-    </Modal>;
-}
-
-// 生成后只显示这一次
-function RevealModal({raw, onClose}: { raw: string; onClose: () => void }) {
-    const copy = (text: string) => {
-        void navigator.clipboard.writeText(text).then(() => message.success("已复制"));
-    };
-    return <Modal open title="令牌已生成" onCancel={onClose} closable={false} maskClosable={false}
-                  footer={<Button type="primary" onClick={onClose}>我已保存</Button>}>
-        <Space direction="vertical" size="middle" style={{width: "100%"}}>
-            <Alert type="warning" showIcon message="只显示这一次，关掉后就看不到了。丢了就吊销重新生成。"/>
-            <Space.Compact style={{width: "100%"}}>
-                <Input readOnly value={raw} style={{fontFamily: "monospace"}}/>
-                <Button icon={<CopyOutlined/>} onClick={() => copy(raw)}>复制</Button>
-            </Space.Compact>
-            <div>
-                <Typography.Text type="secondary">在项目目录运行下面的命令，把令牌粘贴进去：</Typography.Text>
-                <Typography.Paragraph copyable={{text: CLI_LOGIN}} style={{marginTop: 4, marginBottom: 0}}>
-                    <code>{CLI_LOGIN}</code>
-                </Typography.Paragraph>
-            </div>
         </Space>
     </Modal>;
 }
@@ -161,9 +138,16 @@ function TokenRow({token, accountPermissions, onEdit, onDeleted}: {
         <div style={{flex: 1, minWidth: 220}}>
             <Flex gap={8} align="center" wrap="wrap">
                 <Typography.Text strong>{token.Name}</Typography.Text>
-                <Typography.Text type="secondary" style={{fontFamily: "monospace", fontSize: 12}}>{token.Hint}…</Typography.Text>
                 {expired && <Tag color="red">已过期</Tag>}
             </Flex>
+            {token.Token
+                ? <Typography.Text copyable={{text: token.Token, tooltips: ["复制", "已复制"]}}
+                                   style={{fontFamily: "monospace", fontSize: 12, wordBreak: "break-all", display: "block", marginTop: 4}}>
+                    {token.Token}
+                </Typography.Text>
+                : <Typography.Text type="secondary" style={{fontSize: 12, display: "block", marginTop: 4}}>
+                    {token.Hint}…（早期生成的，没存原文，要用就吊销重建）
+                </Typography.Text>}
             <Flex gap={4} wrap="wrap" style={{marginTop: 4}}>
                 {follow
                     ? <Tag color="blue">跟随账号（{accountPermissions.join("、") || "无"}）</Tag>
@@ -189,7 +173,6 @@ export function ApiTokenSheet({open, onClose}: { open: boolean; onClose: () => v
     const [tokens, setTokens] = useState<ApiToken[] | null>(null);
     const [accountPermissions, setAccountPermissions] = useState<string[]>([]);
     const [creating, setCreating] = useState(false);
-    const [revealed, setRevealed] = useState<string | null>(null);
     const [editing, setEditing] = useState<ApiToken | null>(null);
 
     // 每次打开都重新拉一遍，最后使用时间才是新的
@@ -228,17 +211,22 @@ export function ApiTokenSheet({open, onClose}: { open: boolean; onClose: () => v
                 onEdit={() => setEditing(t)}
                 onDeleted={() => setTokens((list) => list && list.filter((x) => x.ID !== t.ID))}
             />)}
+            <div style={{marginTop: 12}}>
+                <Typography.Text type="secondary" style={{fontSize: 12}}>在项目目录运行下面的命令，粘贴令牌即可登录命令行：</Typography.Text>
+                <Typography.Paragraph copyable={{text: CLI_LOGIN, tooltips: ["复制", "已复制"]}} style={{marginTop: 4, marginBottom: 0, fontSize: 12}}>
+                    <code>{CLI_LOGIN}</code>
+                </Typography.Paragraph>
+            </div>
         </Modal>
         {creating && <CreateModal
             accountPermissions={accountPermissions}
             onCancel={() => setCreating(false)}
-            onCreated={(record, raw) => {
+            onCreated={(record) => {
                 setCreating(false);
                 setTokens((list) => [...(list ?? []), record]);
-                setRevealed(raw);
+                message.success("已生成");
             }}
         />}
-        {revealed && <RevealModal raw={revealed} onClose={() => setRevealed(null)}/>}
         {editing && <EditModal
             token={editing}
             accountPermissions={accountPermissions}

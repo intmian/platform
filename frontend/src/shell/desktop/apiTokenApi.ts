@@ -4,6 +4,8 @@ import {post} from "../../common/api";
 export interface ApiToken {
     ID: string;
     Name: string;
+    // 原文；早期只存了哈希的令牌为空
+    Token: string;
     Hint: string;
     // 空表示跟随账号权限
     Permissions: string[] | null;
