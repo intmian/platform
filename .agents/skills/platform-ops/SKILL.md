@@ -13,7 +13,7 @@ python3 .agents/skills/platform-ops/scripts/plat.py whoami
 
 ## 准备
 
-- 令牌在网页桌面右上角头像 → API 令牌 里生成，只显示一次。让用户自己在终端运行 `plat.py login`，把令牌粘贴进去（不回显），会保存到 `~/.config/platform-cli/config.json`。不要让用户把令牌贴进对话，也不要打印或读出配置文件内容。
+- 令牌在网页桌面右上角头像 → API 令牌 里生成，列表里随时能看能复制。让用户自己在终端运行 `plat.py login`，把令牌粘贴进去（不回显），会保存到 `~/.config/platform-cli/config.json`。不要让用户把令牌贴进对话，也不要打印或读出配置文件内容。
 - `whoami` 报“身份无效”：令牌错了、过期了或者被吊销了，让用户重新生成并 `login`。
 - `--env local` 连本地后端（`platform-local` 技能里那个），用测试账号自动登录。新写法、拿不准的批量操作先在本地试。
 
