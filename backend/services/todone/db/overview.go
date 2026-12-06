@@ -95,6 +95,27 @@ func GetUnfinishedTasksInFavoriteGroups(conn *gorm.DB, userID string) ([]TaskDB,
 	return res, nil
 }
 
+// GetDoneTasksInFavoriteGroupsSince 收藏涉及的分组里、since 之后改过的已完成任务（关注页把今天做完的留在原处）。
+// since 是 UTC 的 RFC3339 字符串：time_updated_at 在库里就是这种格式的文本，按字符串比较即可。
+// 和 GetUnfinishedTasksInFavoriteGroups 一样故意不带 user_id，走 idx_task_dbs_done_at。
+func GetDoneTasksInFavoriteGroupsSince(conn *gorm.DB, userID string, since string) ([]TaskDB, error) {
+	var found []TaskDB
+	err := conn.Select(overviewTaskColumns).
+		Where("parent_sub_group_id IN (SELECT id FROM sub_group_dbs WHERE parent_group_id IN "+
+			"(SELECT group_id FROM group_favorites WHERE user_id = ?)) AND done = ? AND time_updated_at >= ? AND deleted = ?", userID, true, since, false).
+		Find(&found).Error
+	if err != nil {
+		return nil, err
+	}
+	res := make([]TaskDB, 0, len(found))
+	for _, t := range found {
+		if t.UserID == userID {
+			res = append(res, t)
+		}
+	}
+	return res, nil
+}
+
 func GetTagsByUser(conn *gorm.DB, userID string) ([]TagsDB, error) {
 	res := make([]TagsDB, 0)
 	err := conn.Where("user_id = ?", userID).Find(&res).Error

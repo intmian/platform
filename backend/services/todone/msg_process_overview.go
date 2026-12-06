@@ -4,6 +4,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/intmian/platform/backend/services/todone/db"
 	"github.com/intmian/platform/backend/services/todone/logic"
@@ -97,14 +98,24 @@ func (s *Service) OnGetOverview(_ backendshare.Valid, req GetOverviewReq) (ret G
 		return ret, errors.New("get connect failed")
 	}
 
-	// 五个查询彼此独立，一起并发发出，整个请求只等一轮 D1 往返。
+	doneSince := ""
+	if req.DoneSince != "" {
+		t, parseErr := time.Parse(time.RFC3339, req.DoneSince)
+		if parseErr != nil {
+			return ret, errors.New("done since invalid")
+		}
+		doneSince = t.UTC().Format("2006-01-02T15:04:05Z")
+	}
+
+	// 几个查询彼此独立，一起并发发出，整个请求只等一轮 D1 往返。
 	var (
 		subGroups []db.SubGroupDB
 		favorites []db.GroupFavoriteDB
 		tags      []db.TagsDB
 		nodes     []db.RoutineNodeDB
 		tasks     []db.TaskDB
-		errs      [5]error
+		doneTasks []db.TaskDB
+		errs      [6]error
 		wg        sync.WaitGroup
 	)
 	wg.Add(5)
@@ -113,10 +124,15 @@ func (s *Service) OnGetOverview(_ backendshare.Valid, req GetOverviewReq) (ret G
 	go func() { defer wg.Done(); tags, errs[2] = db.GetTagsByUser(conn, req.UserID) }()
 	go func() { defer wg.Done(); nodes, errs[3] = db.GetRoutineNodesByUser(conn, req.UserID) }()
 	go func() { defer wg.Done(); tasks, errs[4] = db.GetUnfinishedTasksInFavoriteGroups(conn, req.UserID) }()
+	if doneSince != "" {
+		wg.Add(1)
+		go func() { defer wg.Done(); doneTasks, errs[5] = db.GetDoneTasksInFavoriteGroupsSince(conn, req.UserID, doneSince) }()
+	}
 	wg.Wait()
 	if err = errors.Join(errs[:]...); err != nil {
 		return
 	}
+	tasks = append(tasks, doneTasks...)
 	sort.SliceStable(subGroups, func(i, j int) bool { return subGroups[i].Index < subGroups[j].Index })
 
 	favGroup := make(map[uint32]bool)
@@ -159,7 +175,8 @@ func (s *Service) OnGetOverview(_ backendshare.Valid, req GetOverviewReq) (ret G
 		}
 	}
 
-	// 父链完整的任务才算数（父任务也得在未完成集合里，且同一子分组）。
+	// 父链完整的任务才算数（父任务也得未完成，且同一子分组）。今天做完的任务也在 tasks 里，
+	// 但不能当父任务：父任务完成后子任务在库里仍是未完成，不能因此又冒出来。
 	byID := make(map[uint32]*db.TaskDB, len(tasks))
 	for i := range tasks {
 		byID[tasks[i].TaskID] = &tasks[i]
@@ -173,7 +190,7 @@ func (s *Service) OnGetOverview(_ backendshare.Valid, req GetOverviewReq) (ret G
 		ok := true
 		if t.ParentTaskID != 0 {
 			parent := byID[t.ParentTaskID]
-			ok = depth < 64 && parent != nil && parent.ParentSubGroupID == t.ParentSubGroupID && isAlive(parent, depth+1)
+			ok = depth < 64 && parent != nil && !parent.Done && parent.ParentSubGroupID == t.ParentSubGroupID && isAlive(parent, depth+1)
 		}
 		alive[t.TaskID] = ok
 		return ok

@@ -95,13 +95,36 @@ export default function Overview(props: OverviewProps) {
     const nodesRef = useRef(nodes);
     nodesRef.current = nodes;
 
+    // ---------- 加载与自动刷新 ----------
+    // 切回窗口、切回应用都会触发静默刷新，两种触发常常同时到（以前一次切回会并发 2~3 个加载）。
+    // 规矩：同一时间只有一个加载；短时间内只刷一次；有勾选正在保存时先不刷，等保存完再补一次；
+    // 加载途中又发生了写入，这次的结果就是旧的，丢掉重拉，免得把刚勾的状态盖回去。
+    const loadSeq = useRef(0);        // 每次加载 +1，只认最后一次的结果
+    const loadingRef = useRef(false);
+    const lastLoadAt = useRef(0);
+    const writeGen = useRef(0);       // 每次写入开始 +1
+    const writing = useRef(0);        // 正在保存的写入数
+    const refreshPending = useRef(false);
+
     const load = useCallback(async (quiet = false) => {
         if (!userID) return;
+        const seq = ++loadSeq.current;
+        const gen = writeGen.current;
+        loadingRef.current = true;
+        lastLoadAt.current = Date.now();
         if (!quiet) setLoading(true);
-        const ret = await sendGetOverview({UserID: userID});
+        const ret = await sendGetOverview({UserID: userID, DoneSince: dayjs().startOf('day').toISOString()});
+        if (seq !== loadSeq.current) return; // 已经有更新的加载
+        loadingRef.current = false;
         setLoading(false);
         if (!ret.ok) {
             if (!quiet) message.error('加载总视图失败');
+            return;
+        }
+        if (gen !== writeGen.current || writing.current > 0) {
+            // 加载途中有写入：结果可能不含这次勾选，等写完再拉
+            refreshPending.current = true;
+            if (writing.current === 0) load(true).then();
             return;
         }
         setData(ret.data);
@@ -114,23 +137,39 @@ export default function Overview(props: OverviewProps) {
     }, [load]);
 
     // 切回页面（或从别的应用切回 Todone）时静默刷新；跨过零点时更新“今天”
-    const refreshQuietly = () => {
+    const refreshQuietly = useCallback(() => {
         setToday(todayStr());
+        if (writing.current > 0) {
+            refreshPending.current = true;
+            return;
+        }
+        if (loadingRef.current || Date.now() - lastLoadAt.current < 2000) return;
         load(true).then();
-    };
+    }, [load]);
     useAppActive(refreshQuietly);
     useEffect(() => {
-        const onFocus = () => {
-            setToday(todayStr());
-            load(true).then();
-        };
         const timer = window.setInterval(() => setToday(todayStr()), 60 * 1000);
-        window.addEventListener('focus', onFocus);
+        window.addEventListener('focus', refreshQuietly);
         return () => {
-            window.removeEventListener('focus', onFocus);
+            window.removeEventListener('focus', refreshQuietly);
             window.clearInterval(timer);
         };
-    }, [load]);
+    }, [refreshQuietly]);
+
+    /** 包住一次写入：写入期间不刷新，写完补上被推迟的刷新。 */
+    const guardWrite = async <T, >(p: () => Promise<T>): Promise<T> => {
+        writeGen.current++;
+        writing.current++;
+        try {
+            return await p();
+        } finally {
+            writing.current--;
+            if (writing.current === 0 && refreshPending.current) {
+                refreshPending.current = false;
+                load(true).then();
+            }
+        }
+    };
 
     const groups = useMemo(() => data?.Groups ?? [], [data]);
     const groupByID = useMemo(() => new Map(groups.map((g) => [g.GroupID, g])), [groups]);
@@ -159,9 +198,9 @@ export default function Overview(props: OverviewProps) {
         });
         setTouched((prev) => new Set(prev).add(key));
         patch(done);
-        const ret = await trackSave(sendSetTaskDone({
+        const ret = await guardWrite(() => trackSave(sendSetTaskDone({
             UserID: userID, DirID: g.DirID, GroupID: g.GroupID, SubGroupID: ot.SubGroupID, TaskID: ot.Task.ID, Done: done,
-        }));
+        })));
         if (!ret.ok) {
             reportSaveFailed([ot.Task.Title]);
             // 之后又点过就以新的为准，不撤回
@@ -211,7 +250,7 @@ export default function Overview(props: OverviewProps) {
             });
             return {...prev, [gid]: next};
         });
-        const res = await trackSave(sendSaveRoutine({UserID: userID, DirID: rd.group.DirID, GroupID: gid, Nodes: changed, DelTasks: []}));
+        const res = await guardWrite(() => trackSave(sendSaveRoutine({UserID: userID, DirID: rd.group.DirID, GroupID: gid, Nodes: changed, DelTasks: []})));
         if (!res.ok) {
             reportSaveFailed(labels);
             // 只撤回这次改的、之后没再被改过的节点；整份退回会抹掉期间别的勾选

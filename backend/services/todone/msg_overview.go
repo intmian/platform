@@ -13,6 +13,8 @@ const (
 
 type GetOverviewReq struct {
 	UserID string
+	// 可选，RFC3339。带了就额外返回这之后完成的任务（前端传本地今天零点，关注页把今天做完的留在原处）
+	DoneSince string
 }
 
 type OverviewGroup struct {

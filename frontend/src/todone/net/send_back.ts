@@ -712,7 +712,8 @@ export interface GetOverviewRet {
     Favorites: OverviewFavorite[] | null
 }
 
-export function sendGetOverview(req: { UserID: string }) {
+// DoneSince：带上就额外返回这之后完成的任务（关注页传本地今天零点，把今天做完的留在原处）
+export function sendGetOverview(req: { UserID: string, DoneSince?: string }) {
     return postTodone<GetOverviewRet>('getOverview', req);
 }
 

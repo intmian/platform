@@ -2,7 +2,7 @@ import dayjs, {Dayjs} from "dayjs";
 import {GroupType, PRoutineNode, PSubGroup, PTask} from "./net/protocal";
 import type {GetOverviewRet, OverviewGroup, OverviewTask} from "./net/send_back";
 import {buildModel, Model, nodeKey, Owner} from "./routineModel";
-import {DATE_FMT, roundView, shortDate} from "./routineRule";
+import {DATE_FMT, roundView, shortDate, splitMark} from "./routineRule";
 import {IsDateEmptyFromGoEmpty} from "../common/tool";
 import type {LocateTarget} from "./locate";
 
@@ -123,6 +123,14 @@ export function nextTiming(o: Owner, today: Dayjs): Timing | null {
     return n > 0 && n <= SOON_DAYS ? {bucket: 'soon', label: dayWord(d, today), tone: 'plain', sort: n} : null;
 }
 
+/**
+ * 这一期是不是今天做完的：节奏层的标记里记着完成日期（勾选时同步写入）。
+ * 提前完成的那一次不算，它留在“接下来”里。今天做完的层整天留在原来那一栏里划掉，第二天才挪走。
+ */
+export function doneToday(o: Owner, today: string): boolean {
+    return o.complete && !o.round.aheadDone && splitMark(o.node.Mark).done === today;
+}
+
 export function itemDone(it: FocusItem): boolean {
     return it.kind === 'task' ? it.ot.Task.Done : it.owner.complete;
 }
@@ -202,7 +210,7 @@ export function buildFocus(input: FocusInput): Focus {
         if (!g || g.Type !== GroupType.Normal) return;
         if (!favScope.groups.has(ot.GroupID) && !favScope.subGroups.has(ot.SubGroupID)) return;
         const key = `t${ot.Task.ID}`;
-        if (ot.Task.Done && !touched.has(key)) return;
+        // 做完的任务只在今天做完时才会返回（关注页带 DoneSince），留在原处划掉
         const timing = taskTiming(ot.Task, t0);
         if (timing) items.push({kind: 'task', key, timing, ot, group: g});
     });
@@ -223,7 +231,10 @@ export function buildFocus(input: FocusInput): Focus {
                 }
             }
             const key = `r${gid}:${o.key}`;
-            const timing = o.complete && !touched.has(key) ? nextTiming(o, t0) : ownerTiming(o, t0);
+            // 没做完的、这次页面里勾过的、今天做完的，按原来的栏显示（做完的划掉）；
+            // 更早做完的（或原来的栏已经放不下），下一次在 7 天内就进“接下来”
+            const keep = !o.complete || touched.has(key) || doneToday(o, input.today);
+            const timing = (keep ? ownerTiming(o, t0) : null) ?? (o.complete ? nextTiming(o, t0) : null);
             if (!timing) return;
             let title = g.Title;
             let subTitle = '';
@@ -244,6 +255,11 @@ export function buildFocus(input: FocusInput): Focus {
                 title = v?.task.Title ?? title;
                 subTitle = rd.subGroups.find((s) => s.ID === v?.sgID)?.Title ?? '';
                 target = {taskID: o.node.NodeID, subGroupID: v?.sgID};
+            }
+            // 栏或清单级的节奏层里只有一个事项：没有胶囊可列，标题直接写事项名，层名作前缀（像“双月 › 清洗衣服框”）
+            if (!o.key.startsWith('t') && o.ownLeaves.length === 1) {
+                subTitle = title;
+                title = o.ownLeaves[0].task.Title;
             }
             items.push({kind: 'routine', key, timing, title, owner: o, group: g, subTitle, target});
         });

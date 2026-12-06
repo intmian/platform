@@ -17,13 +17,14 @@ type TaskDB struct {
 	TaskID           uint32 `gorm:"primaryKey"`
 	Title            string
 	Note             string
-	ParentSubGroupID uint32 `gorm:"index;index:idx_task_dbs_open,priority:1"`
+	ParentSubGroupID uint32 `gorm:"index;index:idx_task_dbs_open,priority:1;index:idx_task_dbs_done_at,priority:1"`
 	ParentTaskID     uint32
-	// 组合索引 idx_task_dbs_open 给“某些子分组里的未完成任务”用（分组页、关注页）
+	// 组合索引 idx_task_dbs_open 给“某些子分组里的未完成任务”用（分组页、关注页）；
+	// idx_task_dbs_done_at 给关注页的“今天做完的任务”用，只读到当天改过的那几行
 	Deleted   bool      `gorm:"index:idx_task_dbs_open,priority:3"`
-	Done      bool      `gorm:"index:idx_task_dbs_open,priority:2"`
+	Done      bool      `gorm:"index:idx_task_dbs_open,priority:2;index:idx_task_dbs_done_at,priority:2"`
 	CreatedAt time.Time `gorm:"column:time_created_at"`
-	UpdatedAt time.Time `gorm:"column:time_updated_at"`
+	UpdatedAt time.Time `gorm:"column:time_updated_at;index:idx_task_dbs_done_at,priority:3"`
 
 	// 额外信息
 	TaskType TaskType

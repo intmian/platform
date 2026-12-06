@@ -1,5 +1,5 @@
 import {describe, expect, it} from "vitest";
-import {focusFromOverview} from "./focusModel";
+import {focusFromOverview, itemDone} from "./focusModel";
 import type {GetOverviewRet, OverviewTask} from "./net/send_back";
 import {GroupType, PRoutineNode, PTask, RoutineNodeKind} from "./net/protocal";
 import {EmptyGoTimeStr} from "../common/tool";
@@ -83,9 +83,9 @@ describe("普通任务", () => {
         expect(bucketOf(data, started.ID)?.bucket).toBe("doing");
     });
 
-    it("完成的不算", () => {
+    it("做完的任务（后端只返回今天做完的）留在原来的栏里", () => {
         const t = task({EndTime: day(0), Done: true});
-        expect(bucketOf(overview({Tasks: [ot(t)]}), t.ID)).toBeNull();
+        expect(bucketOf(overview({Tasks: [ot(t)]}), t.ID)).toEqual({bucket: "today", label: "今天截止"});
     });
 
     it("只看收藏范围", () => {
@@ -122,8 +122,9 @@ describe("例行清单", () => {
 
     it("每天的清单今天到期进“今天”", () => {
         const a = task({Title: "刷牙"});
+        const b = task({Title: "洗脸"});
         const data = overview({
-            Tasks: [ot(a, 2, 21)],
+            Tasks: [ot(a, 2, 21), ot(b, 2, 21)],
             RoutineNodes: [node(RoutineNodeKind.Group, 2, {Rule: daily})],
         });
         const f = focusFromOverview(data, TODAY);
@@ -149,11 +150,24 @@ describe("例行清单", () => {
         const f = focusFromOverview(data, TODAY);
         expect(f.today).toHaveLength(1);
         const it0 = f.today[0];
-        expect(it0.kind === "routine" && it0.title).toBe("晚上");
+        expect(it0.kind === "routine" && [it0.subTitle, it0.title]).toEqual(["晚上", b.Title]);
         expect(it0.kind === "routine" && it0.owner.ownLeaves.map((l) => l.task.ID)).toEqual([b.ID]);
     });
 
-    it("这一期做完了不在主栏，下一次进“接下来”", () => {
+    it("节奏层里只有一个事项时标题写事项名，层名作前缀", () => {
+        const a = task({Title: "清洗衣服框"});
+        const data = overview({
+            Tasks: [ot(a, 2, 22)],
+            RoutineNodes: [node(RoutineNodeKind.SubGroup, 22, {Rule: daily})],
+        });
+        const f = focusFromOverview(data, TODAY);
+        expect(f.today).toHaveLength(1);
+        const it0 = f.today[0];
+        expect(it0.kind === "routine" && [it0.subTitle, it0.title]).toEqual(["晚上", "清洗衣服框"]);
+        expect(it0.kind === "routine" && it0.target).toEqual({subGroupID: 22});
+    });
+
+    it("今天做完的节奏层留在原来的栏里，划掉", () => {
         const a = task();
         const data = overview({
             Tasks: [ot(a, 2, 21)],
@@ -163,9 +177,25 @@ describe("例行清单", () => {
             ],
         });
         const f = focusFromOverview(data, TODAY);
+        expect(f.today).toHaveLength(1);
+        expect(itemDone(f.today[0])).toBe(true);
+        expect(f.soon).toHaveLength(0);
+    });
+
+    it("更早做完的这一期不在主栏，下一次进“接下来”", () => {
+        const a = task();
+        const weekly = JSON.stringify({kind: "week", every: 1, weekdays: [0], start: "2026-11-01"});
+        const data = overview({
+            Tasks: [ot(a, 2, 21)],
+            RoutineNodes: [
+                node(RoutineNodeKind.Group, 2, {Rule: weekly, Mark: "2026-11-22|2026-11-22"}),
+                node(RoutineNodeKind.Task, a.ID, {SubGroupID: 21, Mark: "2026-11-22T08:00:00+08:00"}),
+            ],
+        });
+        const f = focusFromOverview(data, TODAY);
         expect([...f.overdue, ...f.today, ...f.doing]).toHaveLength(0);
         expect(f.soon).toHaveLength(1);
-        expect(f.soon[0].timing.sort).toBe(1);
+        expect(f.soon[0].timing.sort).toBe(6);
     });
 
     it("事项自己的节奏，昨天没做算逾期", () => {
