@@ -32,7 +32,7 @@ python3 .agents/skills/platform-local/scripts/api.py call todone getDirTree
 python3 .agents/skills/platform-local/scripts/api.py post /misc/money/book/list
 ```
 
-写批量造数脚本时 `from api import Client` 复用。注意：
+写批量造数脚本时 `from api import Client` 复用。`platform-ops` 技能的 `plat.py --env local` 也能连本地，Library 等语义命令可以先在这里试。注意：
 - Todone 建任务前，先对每个新子分组调一次 `getTasks`，否则带子项的父任务会跑到前面（见 `backend/AGENTS.md`）。
 - 造的数据用独立的分组或账本装着，用完删掉（`delGroup` 是软删，配套的 `routine_nodes` 等孤儿行无害）。我明确说要留着体验的数据就不删，并告诉我入口地址。
 

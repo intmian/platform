@@ -21,6 +21,7 @@ type webMgr struct {
 	webEngine *gin.Engine
 	// homeLayoutMu 保护桌面布局的读改写
 	homeLayoutMu sync.Mutex
+	apiTokens    apiTokenMgr
 	plat         *PlatForm
 }
 

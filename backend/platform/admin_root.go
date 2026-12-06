@@ -21,4 +21,9 @@ func (m *webMgr) initAdminRoot(r *gin.Engine) {
 	admin.POST("/system/usage", m.getSystemUsage)
 	admin.GET("/system/usage/sse", m.getSystemUsageSSE)
 	admin.POST("/bi_log/:table/search", m.searchBiLog)
+	// API 令牌：所有登录用户管理自己的令牌（只认 cookie，令牌调不了）
+	r.POST("/misc/api-token/list", m.apiTokenList)
+	r.POST("/misc/api-token/create", m.apiTokenCreate)
+	r.POST("/misc/api-token/update", m.apiTokenUpdate)
+	r.POST("/misc/api-token/delete", m.apiTokenDelete)
 }

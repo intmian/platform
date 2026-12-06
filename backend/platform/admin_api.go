@@ -93,13 +93,7 @@ func (m *webMgr) onLogin(c *gin.Context, userName string, permission []string, r
 	// 打印登录日志，如果是admin，还需要推送
 	loginInfo := "login usr[%s] permission%v time[%s] ip[%s](%s)"
 	// 获取真实ip，因为可能是通过cf cdn转发过来的
-	realIP := c.GetHeader("CF-Connecting-IP")
-	if realIP == "" {
-		realIP = c.GetHeader("X-Forwarded-For")
-		if realIP == "" {
-			realIP = c.ClientIP()
-		}
-	}
+	realIP := requestIP(c)
 	loginInfo = fmt.Sprintf(loginInfo, userName, permission, time.Now().Format("2006-01-02 15:04:05"), realIP, misc.GetIpAddr(realIP))
 	m.plat.log.Info("PLAT", loginInfo)
 	isAdmin := false
@@ -132,6 +126,13 @@ func (m *webMgr) logout(c *gin.Context) {
 }
 
 func (m *webMgr) getValid(c *gin.Context) share.Valid {
+	// 带了 API 令牌的请求只认令牌，不回落到 cookie
+	if v, present, ok := m.apiTokenValid(c); present {
+		if !ok {
+			return share.Valid{}
+		}
+		return v
+	}
 	tokenS, err := c.Cookie("token")
 	if err != nil {
 		return share.Valid{}
@@ -153,6 +154,23 @@ func (m *webMgr) getValid(c *gin.Context) share.Valid {
 }
 
 func (m *webMgr) check(c *gin.Context) {
+	if v, present, ok := m.apiTokenValid(c); present {
+		if !ok {
+			c.JSON(200, gin.H{"code": 1, "msg": "token invalid"})
+			c.Abort()
+			return
+		}
+		perms := make([]string, 0, len(v.Permissions))
+		for _, p := range v.Permissions {
+			perms = append(perms, string(p))
+		}
+		c.JSON(200, gin.H{"code": 0, "msg": "ok", "data": struct {
+			User       string
+			Permission []string
+			ValidTime  int64
+		}{User: v.User, Permission: perms, ValidTime: v.ValidTime}})
+		return
+	}
 	// 从cookie中获得token
 	tokenS, err := c.Cookie("token")
 	if err != nil {
@@ -209,6 +227,13 @@ func (m *webMgr) check(c *gin.Context) {
 }
 
 func (m *webMgr) checkAdmin(c *gin.Context) {
+	if v, present, ok := m.apiTokenValid(c); present {
+		if !ok || !v.HasPermission(share.PermissionAdmin) {
+			c.JSON(200, gin.H{"code": 1, "msg": "token invalid"})
+			c.Abort()
+		}
+		return
+	}
 	// 从cookie中获得token
 	tokenS, err := c.Cookie("token")
 	if err != nil {

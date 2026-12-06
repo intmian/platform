@@ -1,7 +1,7 @@
 import React, {ReactNode, useEffect, useMemo, useRef, useState} from "react";
 import {useNavigate} from "react-router-dom";
 import {Dropdown, message} from "antd";
-import {LogoutOutlined, PlusOutlined, SearchOutlined} from "@ant-design/icons";
+import {KeyOutlined, LogoutOutlined, PlusOutlined, SearchOutlined} from "@ant-design/icons";
 import {
     closestCenter,
     DndContext,
@@ -39,6 +39,7 @@ import {
 import {Tile} from "./Tile";
 import {useDesktopData, Widgets} from "./Widgets";
 import {AddSheet, ItemSheet, WallpaperSheet} from "./Sheets";
+import {ApiTokenSheet} from "./ApiTokenSheet";
 
 const WEEK = ["日", "一", "二", "三", "四", "五", "六"];
 
@@ -125,6 +126,7 @@ export function Desktop({onSearch}: { onSearch: () => void }) {
     const [editItem, setEditItem] = useState<DesktopItem | null>(null);
     const [adding, setAdding] = useState(false);
     const [pickingWall, setPickingWall] = useState(false);
+    const [managingTokens, setManagingTokens] = useState(false);
     const [refreshKey, setRefreshKey] = useState(0);
     // 第一次显示桌面的入场：先只放壁纸（waiting），等布局和小组件数据都到了，
     // 内容再一次性浮现（entering），播完就结束（done）；之后从应用切回来不再播
@@ -316,6 +318,7 @@ export function Desktop({onSearch}: { onSearch: () => void }) {
                             {key: "add", label: "添加到桌面", onClick: () => setAdding(true)},
                             {key: "wall", label: "壁纸", onClick: () => setPickingWall(true)},
                             {type: "divider"},
+                            {key: "api-token", label: "API 令牌", icon: <KeyOutlined/>, onClick: () => setManagingTokens(true)},
                             {key: "logout", label: "退出登录", icon: <LogoutOutlined/>, danger: true, onClick: () => void auth.onLogout()},
                         ],
                     }}>
@@ -359,6 +362,7 @@ export function Desktop({onSearch}: { onSearch: () => void }) {
         {layout && <ItemSheet item={editItem} layout={layout} onClose={() => setEditItem(null)}/>}
         {layout && <AddSheet open={adding} layout={layout} onClose={() => setAdding(false)}/>}
         {layout && <WallpaperSheet open={pickingWall} layout={layout} onClose={() => setPickingWall(false)}/>}
+        <ApiTokenSheet open={managingTokens} onClose={() => setManagingTokens(false)}/>
     </div>;
 }
 
