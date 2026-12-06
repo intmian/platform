@@ -67,23 +67,37 @@ function useFold(key: string, idle: boolean, ver: number): [boolean, (v: boolean
  */
 interface Arrangement {
     ver: number
-    rest: Set<number> // 收进“暂不用做”的叶子
-    idle: Set<string> // 没有要做的、也没有今天做完的分组（t+ID），默认收起。顶层卡片不在这里收起
+    rest: Set<number> // 收进“暂不用做”的叶子（之前做完、在等下一次的；没开始的另外实时判断，见 leafRest）
 }
 
-const EMPTY_ARRANGEMENT: Arrangement = {ver: 0, rest: new Set(), idle: new Set()};
+const EMPTY_ARRANGEMENT: Arrangement = {ver: 0, rest: new Set()};
 
 function arrange(model: Model, today: string, ver: number): Arrangement {
     const rest = new Set<number>();
-    const idle = new Set<string>();
     model.leaves.forEach((l) => {
         if (leafState(l, today) === 'rest') rest.add(l.task.ID);
     });
-    const isIdle = (leaves: VNode[]) => leaves.length > 0 && leaves.every((l) => rest.has(l.task.ID));
-    model.byTask.forEach((v) => {
-        if (v.folder && isIdle(v.leaves)) idle.add(`t${v.task.ID}`);
-    });
-    return {ver, rest, idle};
+    return {ver, rest};
+}
+
+/**
+ * 叶子算不算“暂不用做”：整理时定下的，再加上现在还没开始的。
+ * 还没开始的不等整理：改规则、挪卡片、新加事项都可能让它当场变成没开始，
+ * 这时留在主列表里只会是一个点不了的灰色行。勾选不会让叶子变成没开始，所以不会出现勾完就跳走。
+ */
+function leafRest(arr: Arrangement, l: VNode): boolean {
+    return arr.rest.has(l.task.ID) || !l.active;
+}
+
+/** 一行（叶子或分组）整个暂不用做：下面没停用的叶子全都暂不用做。分组也因此整组收进“暂不用做”。 */
+function nodeRest(arr: Arrangement, v: VNode): boolean {
+    return v.leaves.length > 0 && v.leaves.every((l) => leafRest(arr, l));
+}
+
+/** 暂不用做的一行最早哪天要做：分组取下面最早的。 */
+function restDay(v: VNode): string {
+    if (!v.folder) return restDate(v);
+    return v.leaves.map(restDate).filter(Boolean).sort()[0] ?? '';
 }
 
 /** 搜索：事项自己命中（标题或备注）。 */
@@ -338,6 +352,9 @@ export default function Routine(props: RoutineProps) {
         [groupID, subGroups, tasks, nodes, today]);
     const total = useMemo(() => aggregate(model.leaves), [model]);
     // 只在 arrangeVer 变化时重新整理，数据变化（勾选、增删）不触发
+    // 改节奏、停用/恢复、挪位置这类结构变化后马上重新整理（勾选不整理，免得事项跳走）。
+    // 和数据更新在同一轮渲染里生效，arrange 拿到的是改完之后的 model
+    const rearrange = () => setArrangeVer((v) => v + 1);
     const arrangement = useMemo(() => arrangeVer ? arrange(model, today, arrangeVer) : EMPTY_ARRANGEMENT,
         [arrangeVer]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -513,12 +530,14 @@ export default function Routine(props: RoutineProps) {
         else own = model.byTask.get(target.taskID)!.node;
         const next = {...own, Rule: target.type === 'group' ? (raw || stringifyRule(MANUAL_RULE)) : raw, Mark: '', PrevMark: ''};
         commit(syncOwners([next])).then((ok) => ok && message.success('节奏已更新'));
+        rearrange();
     };
 
     /** 停用或恢复一张卡片、一个事项（连同下面的子项）。 */
     const setPaused = (node: PRoutineNode, paused: boolean) => {
         const changed = paused ? [{...node, Paused: true}] : resumeNodes(groupID, subGroups, tasks, nodesRef.current, node, today);
         commit(syncOwners(changed)).then((ok) => ok && message.success(paused ? '已停用' : '已恢复'));
+        rearrange();
     };
 
     // ---------- 拖动：同层排序、跨层级、拖进分组、跨卡片 ----------
@@ -634,6 +653,8 @@ export default function Routine(props: RoutineProps) {
             else if (keepFolder.length) await commit(keepFolder);
             await Promise.all([loadTasks(v.sgID), trgSg !== v.sgID ? loadTasks(trgSg) : Promise.resolve(true)]);
             setMoving(false);
+            // 挪到别的节奏下，状态可能整个变了（比如挪进还没开始的卡片），按新位置重新摆
+            if (trgSg !== v.sgID || trgParent !== v.task.ParentID) rearrange();
         });
     };
 
@@ -904,9 +925,11 @@ function SubGroupCard(props: {
     const overdue = aggregate(sgm.leaves).overdue; // 红点统计整块，方便扫出哪块有问题
     const container = scope.length === 0 && others.length > 0;
     const waiting = agg.total === 0 && agg.waiting > 0;
-    // 第一期还没到的卡片：勾选框表示第一期，可以提前完成
-    const cv = waiting ? aheadValue(scope) : checkValue(scope);
-    const lockCheck = (waiting && !scope.some((l) => l.canAhead || l.ahead)) || sgm.paused;
+    // 整张卡都暂不用做（第一期没到，或这一期之前就做完了）：勾选框表示“下一次”，和分组行、事项行一个规矩。
+    // 以前这一期做完的卡片显示实心勾，点下去却是提前完成下一次
+    const resting = scope.length > 0 && scope.every((l) => leafRest(arr, l));
+    const cv = resting && !props.ctx.keyword ? aheadValue(scope) : checkValue(scope);
+    const lockCheck = (resting && !scope.some((l) => l.canAhead || l.ahead)) || sgm.paused;
     const allDone = checkValue(sgm.leaves) === 'on';
     const reset = resettable(props.model, sgm.leaves);
     const {setNodeRef} = useDroppable({id: `card-${sgm.sg.ID}`, data: {kind: 'card', id: sgm.sg.ID}});
@@ -997,7 +1020,7 @@ function SubGroupCard(props: {
  * 停用的事项（自己被停用的那一层，叶子或分组都算）也收在同一行里，而且是当场收进去。
  */
 function RowList(props: { nodes: VNode[], ctx: RowCtx }) {
-    const rest = props.ctx.arrangement.rest;
+    const arr = props.ctx.arrangement;
     const kw = props.ctx.keyword;
     if (kw) {
         // 搜索时不分“暂不用做”，命中的直接列出来
@@ -1007,7 +1030,7 @@ function RowList(props: { nodes: VNode[], ctx: RowCtx }) {
             {hits.map((n) => <Row key={n.task.ID} v={n} ctx={props.ctx}/>)}
         </div>;
     }
-    const inRest = (n: VNode) => !!n.node.Paused || rest.has(n.task.ID);
+    const inRest = (n: VNode) => !!n.node.Paused || nodeRest(arr, n);
     const main = props.nodes.filter((n) => !inRest(n));
     const resting = props.nodes.filter(inRest);
     if (props.nodes.length === 0) return null;
@@ -1019,7 +1042,7 @@ function RowList(props: { nodes: VNode[], ctx: RowCtx }) {
 
 function RestFold(props: { nodes: VNode[], ctx: RowCtx }) {
     const [open, setOpen] = useState(false);
-    const dates = props.nodes.filter((n) => !n.paused).map(restDate).filter(Boolean).sort();
+    const dates = props.nodes.filter((n) => !n.paused).map(restDay).filter(Boolean).sort();
     const paused = props.nodes.filter((n) => n.paused).length;
     return <>
         <div className="rt-rest" onClick={() => setOpen(!open)}>
@@ -1042,11 +1065,12 @@ function Row(props: { v: VNode, ctx: RowCtx }) {
     const others = v.leaves.filter((l) => l.owner !== v.owner);
     const container = v.folder && scope.length === 0 && others.length > 0;
     const arr = ctx.arrangement;
-    const resting = arr.rest.has(v.task.ID) || (v.folder && scope.length > 0 && scope.every((l) => arr.rest.has(l.task.ID)));
+    // 分组的勾选框只管跟随它节奏的事项，所以按 scope 判断；摆放位置（RowList）看整组
+    const resting = v.folder ? scope.length > 0 && scope.every((l) => leafRest(arr, l)) : nodeRest(arr, v);
     // 暂不用做里的勾选框表示“下一次”：空着是还没做，勾上是已提前完成，点一下提前完成
     const cv = resting && !ctx.keyword ? aheadValue(scope) : checkValue(scope);
     const canAhead = resting && scope.some((l) => l.canAhead || l.ahead);
-    const [foldOpen, setOpen] = useFold(`todone:routine:taskOpen:${v.task.ID}`, v.paused || arr.idle.has(`t${v.task.ID}`), arr.ver);
+    const [foldOpen, setOpen] = useFold(`todone:routine:taskOpen:${v.task.ID}`, v.paused || (v.folder && nodeRest(arr, v)), arr.ver);
     // 搜索时：自己命中就照常显示下面的内容；只是下面有命中的，强制展开并只列命中的
     const kw = ctx.keyword;
     const titleHit = !!kw && selfHit(v, kw);

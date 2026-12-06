@@ -13,7 +13,7 @@ import {
     sendSetGroupFavorite,
     sendSetTaskDone,
 } from "./net/send_back";
-import {aggregate, Model, nextDone, nodeKey, toggleLeaves, undoNodes, VNode, withOwnerSync} from "./routineModel";
+import {aggregate, leafState, Model, nextDone, nodeKey, toggleLeaves, undoNodes, VNode, withOwnerSync} from "./routineModel";
 import {shortDate, todayStr} from "./routineRule";
 import {aheadToast, CheckValue, RoutineCheck} from "./RoutineParts";
 import {LocateTarget} from "./locate";
@@ -376,7 +376,7 @@ export default function Overview(props: OverviewProps) {
                             onUnfavorite: () => setFavorite(g, f.subGroup?.ID ?? 0, false),
                         };
                         if (g.Type === GroupType.Routine) {
-                            return <RoutineCard key={f.key} head={head} model={models.get(g.GroupID)!} onlySubGroup={f.subGroup?.ID ?? 0}
+                            return <RoutineCard key={f.key} head={head} model={models.get(g.GroupID)!} onlySubGroup={f.subGroup?.ID ?? 0} today={today}
                                                 hidden={shownLeaves} onToggle={(leaves) => toggleRoutine(g.GroupID, leaves)}/>;
                         }
                         return <BoardCard key={f.key} head={head} today={t0}
@@ -675,6 +675,7 @@ function RoutineCard(props: {
     head: CardHeadInfo
     model: Model
     onlySubGroup: number // 只收藏了这一栏；0 表示整个清单
+    today: string
     hidden: Set<number> // 上面已经列出的事项
     onToggle: (leaves: VNode[]) => void
 }) {
@@ -695,7 +696,9 @@ function RoutineCard(props: {
                 {kids}
             </div>;
         }
-        if (!v.active || props.hidden.has(v.task.ID)) return null;
+        // 暂不用做的（没开始、之前做完在等下一次）不列：清单页把它们收起来了，这里只看要做的和今天勾的。
+        // 以前之前做完的会打着勾列出来，点一下却是提前完成下一次
+        if (props.hidden.has(v.task.ID) || leafState(v, props.today) === 'rest') return null;
         const rhythm = v.ownsRhythm && v.owner.view.label;
         return <div key={v.task.ID} className={`ov-subrow ${v.checked ? 'ov-row-done' : ''}`} style={{paddingLeft: 4 + depth * 22}}
                     onClick={() => props.onToggle([v])}>
