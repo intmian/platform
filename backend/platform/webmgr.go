@@ -90,8 +90,13 @@ func (m *webMgr) Init(plat *PlatForm) error {
 	}
 	m.setJwtSalt(s1, time.Now())
 	var err error
+	port := m.plat.baseSetting.Copy().WebPort
+	// 本地同时跑多份后端（多个会话各测各的）时用环境变量换端口，不用改配置文件；生产不设
+	if p := os.Getenv("PLATFORM_WEB_PORT"); p != "" {
+		port = p
+	}
 	go func() {
-		err = engine.Run(":" + m.plat.baseSetting.Copy().WebPort)
+		err = engine.Run(":" + port)
 		if err != nil {
 			panic(err)
 		}

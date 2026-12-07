@@ -28,7 +28,15 @@ Claude Code 在 `.claude/settings.json` 里对改 D1、Worker 的 wrangler 命�
 
 **每条命令都显式带 `--config`**，配错会把 Worker 绑到别的库上。D1 库名从对应配置里取。三个 Worker 共用同一份代理源码，但各自绑定库、各自有 `AUTH_TOKEN`，改了代理源码要分别部署。
 
-常用命令：
+查库优先用 `scripts/d1q.py`（在仓库根目录运行，自动带对库名和 `--config`）：测试库读写都行；生产库只放行单条只读语句（SELECT / WITH / EXPLAIN / 只读 PRAGMA），其余一律拒绝。Claude Code 里它不用确认，直接 `wrangler d1 execute` 仍要确认。只读查询（含生产库）不用问我，测试库随便写。
+
+```bash
+python3 .agents/skills/platform-data/scripts/d1q.py test "SELECT ..."   # 测试 Todone 库，可写
+python3 .agents/skills/platform-data/scripts/d1q.py prod "SELECT ..."   # 生产 Todone 库，只读
+python3 .agents/skills/platform-data/scripts/d1q.py log  "SELECT ..."   # 生产日志库，只读；--raw 看 rows_read 等
+```
+
+其余 wrangler 命令：
 
 ```bash
 # 只读

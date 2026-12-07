@@ -7,7 +7,11 @@ description: 在本地跑起 Platform 前后端、登录、调用接口、造或
 
 ## 启动
 
-- 后端（在后台运行）：`cd backend/test && GOWORK=$(pwd)/../go.work go run ../main/main.go`，端口 8080。先 `python3 <本技能>/scripts/api.py check` 看是否已经在跑，别重复启动。日志在 `backend/test/gin.log`、`sql.log`、`log/`。
+- 后端（在后台运行）：`cd backend/test && GOWORK=$(pwd)/../go.work go run ../main/main.go`，端口 8080。日志在 `backend/test/gin.log`、`sql.log`、`log/`。
+- 启动前先看 8080 有没有人在跑（`lsof -nP -iTCP:8080 -sTCP:LISTEN`，再 `ps -o lstart= -p <pid>` 看启动时间）。**在跑的往往是别的会话起的**：
+  - 它的启动时间早于最近一次后端改动（`git log -1 --format=%ci -- backend`，以及你自己没提交的后端改动），就是旧代码，拿它测新后端的结果不算数；只改了前端可以直接用。
+  - 别的会话起的后端不要停（会打断那边，自动权限也会拦）。自己要新代码，就另起一份：`PLATFORM_WEB_PORT=8091`（端口自选）加在上面的启动命令前；脚本用 `PLATFORM_API=http://127.0.0.1:8091`，前端用 `PLATFORM_BACKEND=http://127.0.0.1:8091 npm --prefix frontend run dev`。测完停掉自己起的那份。
+  - 几份后端共用 `backend/test` 的 sqlite 和同一个测试 D1，每份启动都会跑一遍迁移，对测试库没关系；日志会混在一起，看日志时按时间分辨。
 - 前端：`npm --prefix frontend run dev`（Claude Code 可直接用预览启动 `.claude/launch.json` 里的 `frontend`）。浏览器用 `http://localhost:5173`。
 - 想看后端真实报错，在 `backend/test/base_setting.toml` 里设 `debug = true` 后重启。
 
