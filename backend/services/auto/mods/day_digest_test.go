@@ -90,31 +90,6 @@ func TestNormalizeDayDigestDropsInvalidRefsAndCoverage(t *testing.T) {
 	}
 }
 
-func TestBuildSummaryFromDigest(t *testing.T) {
-	digest := &DayDigest{
-		Overview: "今天的主线是国际安全升温和科技竞争。",
-		ImportantNews: []DigestItem{{
-			Title:   "国际安全",
-			Summary: "中东和非洲安全新闻占比较高。",
-		}},
-		KeywordBriefs: []KeywordBrief{{
-			Keyword: "FSD",
-			Summary: "特斯拉在中国同时面对诉讼和本地化测试推进。",
-		}},
-	}
-
-	got := buildSummaryFromDigest(digest)
-	if !strings.Contains(got, "今日概览") {
-		t.Fatalf("summary should include overview title: %s", got)
-	}
-	if !strings.Contains(got, "国际安全：中东和非洲安全新闻占比较高。") {
-		t.Fatalf("summary should include important item: %s", got)
-	}
-	if !strings.Contains(got, "FSD：特斯拉在中国同时面对诉讼和本地化测试推进。") {
-		t.Fatalf("summary should include keyword item: %s", got)
-	}
-}
-
 func TestBuildDailyPushMarkdownUsesDigestPushBrief(t *testing.T) {
 	report := sampleDigestReport()
 	report.Summary = "这是一段旧版长摘要，推送不应包含它。"

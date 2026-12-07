@@ -61,7 +61,6 @@ import {
     sendGetTasks,
 } from './net/send_back';
 import {
-    appendNoCacheParam,
     addStatusLog,
     buildLibraryTitleCoverDataUrl,
     canUpdateReasonOnSameStatus,
@@ -86,7 +85,7 @@ import LibraryLoadingImage from './LibraryLoadingImage';
 import LibraryTimeline from './LibraryTimeline';
 import LibraryScorePopover from './LibraryScorePopover';
 import {useImageUpload} from '../common/useImageUpload';
-import {prepareLibraryCoverFiles, prepareLibraryCoverFilesFromCenterCrop} from '../common/imageCrop';
+import {prepareLibraryCoverFiles} from '../common/imageCrop';
 import {FileShow, UploadFile} from '../common/newSendHttp';
 import LibraryVoiceInput, {LibraryVoiceProvider, useLibraryVoiceBusy} from './LibraryVoiceInput';
 import './Library.css';
@@ -311,31 +310,6 @@ function GuideStatusTag({label, color}: {label: string; color: string}) {
             {label}
         </Tag>
     );
-}
-
-function guessExtFromMimeType(mimeType: string): string {
-    if (mimeType === 'image/png') return 'png';
-    if (mimeType === 'image/webp') return 'webp';
-    return 'jpg';
-}
-
-async function fetchImageAsFile(url: string, fallbackName: string): Promise<File | null> {
-    try {
-        const response = await fetch(appendNoCacheParam(url), {credentials: 'omit', cache: 'no-store'});
-        if (!response.ok) {
-            return null;
-        }
-        const blob = await response.blob();
-        if (!blob.type.startsWith('image/')) {
-            return null;
-        }
-        const baseName = fallbackName.replace(/[^a-zA-Z0-9_-]+/g, '_') || 'library_cover';
-        const ext = guessExtFromMimeType(blob.type);
-        const fileName = `${baseName}.${ext}`;
-        return new File([blob], fileName, {type: blob.type});
-    } catch {
-        return null;
-    }
 }
 
 function normalizeStatusFilterOptions(options: StatusFilterOption[]): StatusFilterOption[] {
@@ -651,8 +625,6 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
     const [displayOptions, setDisplayOptions] = useState(DEFAULT_DISPLAY_OPTIONS);
     const [waitExpiredTick, setWaitExpiredTick] = useState(0);
     const listPerfRef = useRef({filterComputeMs: 0, filterComputeDoneAt: 0});
-    const compatProcessedIdsRef = useRef<Set<number>>(new Set());
-    const compatGeneratingRef = useRef(false);
 
     useEffect(() => {
         const timer = window.setInterval(() => {
@@ -1056,130 +1028,6 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
         );
     }, [allItems, filteredItems, selectedCategory, selectedStatuses, todoReasonFilter, searchText, sortBy]);
 
-    useEffect(() => {
-        if (!addr || !mainSubGroup) {
-            return;
-        }
-        if (compatGeneratingRef.current) {
-            return;
-        }
-
-        const candidates = allItems.filter((item) => {
-            if (compatProcessedIdsRef.current.has(item.taskId)) {
-                return false;
-            }
-            const originalUrl = item.extra.pictureAddress?.trim() || '';
-            if (!originalUrl) {
-                return false;
-            }
-            const detailMissing = !(item.extra.pictureAddressDetail?.trim() || '');
-            const previewMissing = !(
-                item.extra.picturePreview?.trim()
-                || item.extra.pictureAddressPreview?.trim()
-            );
-            return detailMissing || previewMissing;
-        });
-
-        if (candidates.length === 0) {
-            return;
-        }
-
-        compatGeneratingRef.current = true;
-        let cancelled = false;
-
-        const run = async () => {
-            for (const item of candidates) {
-                if (cancelled) {
-                    break;
-                }
-                compatProcessedIdsRef.current.add(item.taskId);
-
-                const originalUrl = item.extra.pictureAddress?.trim() || '';
-                const sourceFile = await fetchImageAsFile(originalUrl, `${item.title}_${item.taskId}`);
-                if (!sourceFile) {
-                    console.info(`[LibraryCoverCompat] skip task=${item.taskId}, 无法下载原始图`);
-                    continue;
-                }
-
-                const processed = await prepareLibraryCoverFilesFromCenterCrop(sourceFile, {
-                    previewWidth: LIBRARY_PREVIEW_WIDTH,
-                });
-                if (!processed) {
-                    console.info(`[LibraryCoverCompat] skip task=${item.taskId}, 无法生成裁剪图`);
-                    continue;
-                }
-
-                let detailUrl = item.extra.pictureAddressDetail?.trim() || '';
-                let previewUrl = item.extra.picturePreview?.trim() || item.extra.pictureAddressPreview?.trim() || '';
-
-                if (!detailUrl) {
-                    const uploadedDetail = await UploadFile(processed.detailFile);
-                    if (uploadedDetail?.publishUrl) {
-                        detailUrl = uploadedDetail.publishUrl;
-                    }
-                }
-
-                if (!previewUrl) {
-                    const uploadedPreview = await UploadFile(processed.previewFile);
-                    if (uploadedPreview?.publishUrl) {
-                        previewUrl = uploadedPreview.publishUrl;
-                    }
-                }
-
-                if (!detailUrl && !previewUrl) {
-                    console.info(`[LibraryCoverCompat] skip task=${item.taskId}, 详情图/预览图均未生成`);
-                    continue;
-                }
-
-                const originalTask = taskById.get(item.taskId);
-                if (!originalTask) {
-                    continue;
-                }
-
-                const nextExtra = {
-                    ...item.extra,
-                    pictureAddressDetail: detailUrl || item.extra.pictureAddressDetail || '',
-                    picturePreview: previewUrl || item.extra.picturePreview || item.extra.pictureAddressPreview || '',
-                    pictureAddressPreview: previewUrl || item.extra.picturePreview || item.extra.pictureAddressPreview || '',
-                };
-
-                const updatedTask: PTask = {
-                    ...originalTask,
-                    Note: serializeLibraryExtra(nextExtra),
-                };
-
-                const req: ChangeTaskReq = {
-                    DirID: addr.getLastDirID(),
-                    GroupID: addr.getLastGroupID(),
-                    SubGroupID: mainSubGroup.ID,
-                    UserID: addr.userID,
-                    Data: updatedTask,
-                };
-
-                await new Promise<void>((resolve) => {
-                    sendChangeTask(req, (ret) => {
-                        if (ret.ok) {
-                            console.info(`[LibraryCoverCompat] task=${item.taskId} 已补全缺失图，刷新或下次打开页面后生效`);
-                        } else {
-                            console.info(`[LibraryCoverCompat] task=${item.taskId} 补全写回失败`);
-                        }
-                        resolve();
-                    });
-                });
-            }
-            compatGeneratingRef.current = false;
-        };
-
-        run().catch((error) => {
-            compatGeneratingRef.current = false;
-            console.error('[LibraryCoverCompat] generate failed', error);
-        });
-
-        return () => {
-            cancelled = true;
-        };
-    }, [addr, mainSubGroup, allItems, taskById]);
-
     // 保存 item 变更
     const handleSaveItem = useCallback((item: LibraryItemFull): Promise<boolean> => {
         if (!addr || !mainSubGroup) return Promise.resolve(false);
@@ -1472,7 +1320,6 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
             extra.pictureAddress = addCoverUrl.trim() || '';
             extra.pictureAddressDetail = addCoverDetailUrl.trim() || '';
             extra.picturePreview = addCoverPreviewUrl.trim() || '';
-            extra.pictureAddressPreview = extra.picturePreview;
             extra.author = values.author || '';
             extra.year = values.year !== undefined && values.year !== null && values.year !== ''
                 ? Number(values.year)

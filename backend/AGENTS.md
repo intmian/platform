@@ -41,7 +41,7 @@
 ## 日报关注关键词
 
 - 已拍板：不再用 Google News RSS（服务器 IP 会被 429）。每个关键词搜一次（不限语言、取 50 条），再由模型筛选和写摘要（`mods/day_keyword_news.go`）。搜索走业务“联网搜索”（`web_search`，搜索类型的队列，目前是 DeepSeek Search API），筛选走业务“日报关键词筛选”（`keyword_news`，推荐 `deepseek-flash`，调用协议选“OpenAI 文字”才有严格的结构化输出，medium）。两个业务没绑队列时每个关键词记一条错误。某个关键词失败只记在它自己的 `Error` 上，日报其余部分照常生成。
-- 暂停一个关键词是在 `auto.news.keys` 里给它加 `#废弃` 后缀（设置页的开关写这个，`#已废弃` 是旧写法，同样算暂停）。列表整个为空时日报会直接生成失败，所以设置页不允许删空。
+- 暂停一个关键词是在 `auto.news.keys` 里给它加 `#废弃` 后缀。列表整个为空时日报会直接生成失败，所以设置页不允许删空。
 - 结果存在 `DayReport.KeywordNews`，摘要里的引用是 `kw:组:条`。旧日报的 `GoogleNews` / `google:组:条` 只读不写，前端 `report/keywordNews.ts` 把它转成同样的结构展示。
 - 全量日报页（"生成汇总"）仍走旧的 RSS，按决定不管它。
 - 飞书推送里的日报链接带 `?t=签名`，不登录也能看那一天（`mods/day_share.go`，接口 `getSharedReport` 不看登录态）。签名是 HMAC(日期)，密钥在 `auto.report.share_secret`，首次启动自动生成；已拍板不设过期，泄露了就改密钥让旧链接全部失效。

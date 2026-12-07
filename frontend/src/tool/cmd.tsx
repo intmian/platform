@@ -38,15 +38,7 @@ export function Cmd() {
             <Route path="tools" element={<Tools/>}/>
             <Route path="tools/:id" element={<Tools/>}/>
             <Route path="env" element={<EnvPanel/>}/>
-            {/* 旧地址 */}
-            <Route path="工具/:id?" element={<LegacyTool/>}/>
-            <Route path="运行环境" element={<Navigate to="../env" replace/>}/>
             <Route path="*" element={<Navigate to="tools" replace/>}/>
         </Route>
     </Routes>;
-}
-
-function LegacyTool() {
-    const {id} = useParams();
-    return <Navigate to={id ? `../tools/${encodeURIComponent(id)}` : "../tools"} replace/>;
 }

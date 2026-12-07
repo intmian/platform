@@ -831,7 +831,7 @@ export default function LibraryTimeline({visible, items, onClose, onItemClick}: 
         const placeholderFontSize = Math.round(coverWidth * LIBRARY_PLACEHOLDER_TEXT_WIDTH_RATIO);
         const placeholderPadding = Math.round(coverWidth * LIBRARY_PLACEHOLDER_PADDING_WIDTH_RATIO);
         const originalCoverUrl = entry.pictureAddress?.trim() || '';
-        const previewCoverUrl = entry.picturePreview?.trim() || entry.pictureAddressPreview?.trim() || '';
+        const previewCoverUrl = entry.picturePreview?.trim() || '';
         const realCoverUrl = previewCoverUrl || originalCoverUrl;
         const placeholderColor = getLibraryCoverPaletteByTitle(entry.itemTitle || '未命名');
         const actionText = getEntryActionText(entry);
@@ -1024,7 +1024,7 @@ export default function LibraryTimeline({visible, items, onClose, onItemClick}: 
     // 浏览用卡片：按月分组后在宽抽屉里多列平铺
     const renderTimelineCard = (entry: DisplayTimelineEntry, index: number) => {
         const originalCoverUrl = entry.pictureAddress?.trim() || '';
-        const previewCoverUrl = entry.picturePreview?.trim() || entry.pictureAddressPreview?.trim() || '';
+        const previewCoverUrl = entry.picturePreview?.trim() || '';
         const realCoverUrl = previewCoverUrl || originalCoverUrl;
         const placeholderColor = getLibraryCoverPaletteByTitle(entry.itemTitle || '未命名');
         const actionText = getEntryActionText(entry);
@@ -1140,7 +1140,7 @@ export default function LibraryTimeline({visible, items, onClose, onItemClick}: 
         const coverWidth = isMobile ? 52 : 72;
         const coverHeight = Math.round(coverWidth * 1.5);
         const originalCoverUrl = entry.pictureAddress?.trim() || '';
-        const previewCoverUrl = entry.picturePreview?.trim() || entry.pictureAddressPreview?.trim() || '';
+        const previewCoverUrl = entry.picturePreview?.trim() || '';
         const realCoverUrl = previewCoverUrl || originalCoverUrl;
         const placeholderColor = getLibraryCoverPaletteByTitle(entry.itemTitle || '未命名');
         const scoreText = getScoreText(entry.score || 0, entry.scorePlus, entry.scoreSub);

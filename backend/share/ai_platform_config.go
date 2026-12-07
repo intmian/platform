@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	legacyai "github.com/intmian/mian_go_lib/tool/ai"
 	ai "github.com/intmian/mian_go_lib/tool/ai/v2"
 	"github.com/intmian/mian_go_lib/xstorage"
 )
@@ -29,19 +28,17 @@ type AIProviderConfig struct {
 	Name     string             `json:"name"`
 	Protocol AIProviderProtocol `json:"protocol"`
 	BaseURL  string             `json:"baseURL"`
-	// ProxyURL 是 workers/ai-proxy 的地址。填了以后请求改走 Worker：
+	// ProxyURL 是转发服务的地址（目前用 workers/ai-proxy-vercel）。填了以后请求改走转发：
 	// https://api.openai.com/v1 → <ProxyURL>/api.openai.com/v1（生产服务器在香港，OpenAI 不对香港开放）。
-	ProxyURL         string                `json:"proxyURL,omitempty"`
-	Token            string                `json:"token"`
-	Models           []ai.ModelConfig      `json:"models"`
-	LegacySourceType ai.ProviderSourceType `json:"sourceType,omitempty"`
+	ProxyURL string           `json:"proxyURL,omitempty"`
+	Token    string           `json:"token"`
+	Models   []ai.ModelConfig `json:"models"`
 }
 
 type AIModelQueueItem struct {
 	ProviderID      string             `json:"providerID"`
 	ModelID         ai.ModelID         `json:"modelID"`
 	ReasoningEffort ai.ReasoningEffort `json:"reasoningEffort,omitempty"`
-	Thinking        ai.ThinkingType    `json:"thinking,omitempty"`
 	Tools           []ai.ChatTool      `json:"tools,omitempty"`
 }
 
@@ -73,9 +70,6 @@ type AIPlatformConfig struct {
 	Providers  []AIProviderConfig `json:"providers"`
 	Queues     []AIModelQueue     `json:"queues"`
 	Businesses []AIBusinessConfig `json:"businesses"`
-
-	LegacyScenes     []AIBusinessConfig `json:"scenes,omitempty"`
-	LegacySTTQueueID string             `json:"sttQueueID,omitempty"`
 }
 
 type AIResolvedQueueItem struct {
@@ -127,17 +121,8 @@ func GetAIPlatformConfig(cfg *xstorage.CfgExt) (AIPlatformConfig, error) {
 	}
 	raw := strings.TrimSpace(xstorage.ToBase[string](unit))
 	if raw == "" {
-		legacy, err := GetAIConfig(cfg)
-		if err != nil {
-			return AIPlatformConfig{}, err
-		}
-		config, err := migrateLegacyAIConfig(legacy)
-		if err != nil {
-			return AIPlatformConfig{}, err
-		}
-		if err := config.Validate(); err != nil {
-			return AIPlatformConfig{}, err
-		}
+		config := AIPlatformConfig{Version: 2}
+		config.normalize()
 		return config, nil
 	}
 
@@ -180,7 +165,7 @@ func NormalizeAIPlatformConfig(config AIPlatformConfig) (AIPlatformConfig, error
 }
 
 func (c *AIPlatformConfig) normalize() {
-	if c.Version <= 1 {
+	if c.Version == 0 {
 		c.Version = 2
 	}
 	for i := range c.Providers {
@@ -188,13 +173,8 @@ func (c *AIPlatformConfig) normalize() {
 		provider.ID = strings.TrimSpace(provider.ID)
 		provider.Name = strings.TrimSpace(provider.Name)
 		if provider.Protocol == "" {
-			if provider.LegacySourceType == ai.ProviderSourceTypeDeepSeek {
-				provider.Protocol = AIProviderProtocolDeepSeek
-			} else {
-				provider.Protocol = AIProviderProtocolOpenAI
-			}
+			provider.Protocol = AIProviderProtocolOpenAI
 		}
-		provider.LegacySourceType = ""
 		provider.BaseURL = strings.TrimSpace(provider.BaseURL)
 		provider.ProxyURL = strings.TrimRight(strings.TrimSpace(provider.ProxyURL), "/")
 		provider.Token = strings.TrimSpace(provider.Token)
@@ -203,18 +183,12 @@ func (c *AIPlatformConfig) normalize() {
 			provider.Models[j].Name = strings.TrimSpace(provider.Models[j].Name)
 			provider.Models[j].Alias = strings.TrimSpace(provider.Models[j].Alias)
 			provider.Models[j].CallProtocol = ai.ModelCallProtocol(strings.TrimSpace(string(provider.Models[j].CallProtocol)))
-			if provider.Models[j].Type == ai.ModelType("chat") {
-				provider.Models[j].Type = ai.ModelTypeText
-			}
 		}
 	}
 	for i := range c.Queues {
 		queue := &c.Queues[i]
 		queue.ID = strings.TrimSpace(queue.ID)
 		queue.Name = strings.TrimSpace(queue.Name)
-		if queue.Type == ai.ModelType("chat") {
-			queue.Type = ai.ModelTypeText
-		}
 		for j := range queue.Items {
 			item := &queue.Items[j]
 			item.ProviderID = strings.TrimSpace(item.ProviderID)
@@ -222,21 +196,8 @@ func (c *AIPlatformConfig) normalize() {
 			provider, model, ok := c.findModel(item.ProviderID, item.ModelID)
 			if ok {
 				callProtocol, err := ResolveAIModelCallProtocol(provider.Protocol, model)
-				if err == nil && callProtocol == ai.ModelCallProtocolDeepSeekText {
-					switch item.Thinking {
-					case ai.ThinkingTypeDisabled:
-						item.ReasoningEffort = ai.ReasoningEffortNone
-					case ai.ThinkingTypeEnabled:
-						if item.ReasoningEffort == "" || item.ReasoningEffort == ai.ReasoningEffortNone {
-							item.ReasoningEffort = ai.ReasoningEffortHigh
-						}
-						c.ensureModelReasoning(item.ProviderID, item.ModelID, item.ReasoningEffort)
-					default:
-						if item.ReasoningEffort == "" {
-							item.ReasoningEffort = ai.ReasoningEffortNone
-						}
-					}
-					item.Thinking = ai.ThinkingTypeUnset
+				if err == nil && callProtocol == ai.ModelCallProtocolDeepSeekText && item.ReasoningEffort == "" {
+					item.ReasoningEffort = ai.ReasoningEffortNone
 				}
 			}
 		}
@@ -247,27 +208,9 @@ func (c *AIPlatformConfig) normalize() {
 			}
 		}
 	}
-	if len(c.Businesses) == 0 && len(c.LegacyScenes) > 0 {
-		for _, binding := range c.LegacyScenes {
-			binding.Type = ai.ModelTypeText
-			c.Businesses = append(c.Businesses, binding)
-		}
-	}
-	if strings.TrimSpace(c.LegacySTTQueueID) != "" {
-		c.Businesses = append(c.Businesses, AIBusinessConfig{
-			Scene:   AISceneTranscribe,
-			Type:    ai.ModelTypeSTT,
-			QueueID: strings.TrimSpace(c.LegacySTTQueueID),
-		})
-	}
-	c.LegacyScenes = nil
-	c.LegacySTTQueueID = ""
 	configuredBusinesses := make(map[string]string, len(c.Businesses))
 	for i := range c.Businesses {
 		c.Businesses[i].Scene = AIScene(strings.TrimSpace(string(c.Businesses[i].Scene)))
-		if c.Businesses[i].Type == ai.ModelType("chat") {
-			c.Businesses[i].Type = ai.ModelTypeText
-		}
 		c.Businesses[i].QueueID = strings.TrimSpace(c.Businesses[i].QueueID)
 		key := string(c.Businesses[i].Scene) + "\x00" + string(c.Businesses[i].Type)
 		if _, exists := configuredBusinesses[key]; !exists {
@@ -279,25 +222,6 @@ func (c *AIPlatformConfig) normalize() {
 		key := string(definition.Scene) + "\x00" + string(definition.Type)
 		definition.QueueID = configuredBusinesses[key]
 		c.Businesses = append(c.Businesses, definition)
-	}
-}
-
-func (c *AIPlatformConfig) ensureModelReasoning(providerID string, modelID ai.ModelID, effort ai.ReasoningEffort) {
-	for i := range c.Providers {
-		if c.Providers[i].ID != providerID {
-			continue
-		}
-		for j := range c.Providers[i].Models {
-			model := &c.Providers[i].Models[j]
-			if model.ID != modelID {
-				continue
-			}
-			if !slices.Contains(model.Reasoning, effort) {
-				model.Reasoning = append(model.Reasoning, effort)
-			}
-			return
-		}
-		return
 	}
 }
 
@@ -378,15 +302,9 @@ func (c AIPlatformConfig) Validate() error {
 			if queue.Type != model.Type {
 				return fmt.Errorf("queue %q type %q does not match model %s/%s type %q", queue.ID, queue.Type, item.ProviderID, item.ModelID, model.Type)
 			}
-			if !isValidAIThinkingType(item.Thinking) {
-				return fmt.Errorf("queue %q item %d thinking %q is invalid", queue.ID, j, item.Thinking)
-			}
 			callProtocol, err := ResolveAIModelCallProtocol(providers[item.ProviderID].Protocol, model)
 			if err != nil {
 				return fmt.Errorf("queue %q item %d: %w", queue.ID, j, err)
-			}
-			if item.Thinking != ai.ThinkingTypeUnset && callProtocol != ai.ModelCallProtocolDeepSeekText {
-				return fmt.Errorf("queue %q item %d thinking is only available for DeepSeek text", queue.ID, j)
 			}
 			if item.ReasoningEffort != "" &&
 				!(callProtocol == ai.ModelCallProtocolDeepSeekText && item.ReasoningEffort == ai.ReasoningEffortNone) &&
@@ -454,15 +372,6 @@ func isValidAIModelType(modelType ai.ModelType) bool {
 func isValidAIProviderProtocol(protocol AIProviderProtocol) bool {
 	switch protocol {
 	case AIProviderProtocolOpenAI, AIProviderProtocolDeepSeek:
-		return true
-	default:
-		return false
-	}
-}
-
-func isValidAIThinkingType(thinking ai.ThinkingType) bool {
-	switch thinking {
-	case ai.ThinkingTypeUnset, ai.ThinkingTypeEnabled, ai.ThinkingTypeDisabled:
 		return true
 	default:
 		return false
@@ -750,97 +659,6 @@ func (c AIPlatformConfig) RunTextQueueRequest(ctx context.Context, queueID strin
 	err = errors.Join(errs...)
 	result.Error = err.Error()
 	return ret, err
-}
-
-func migrateLegacyAIConfig(legacy AIConfig) (AIPlatformConfig, error) {
-	config := AIPlatformConfig{Version: 2}
-	defaultProvider := AIProviderConfig{
-		ID:       "default",
-		Name:     "默认 OpenAI",
-		Protocol: AIProviderProtocolOpenAI,
-		BaseURL:  strings.TrimSpace(legacy.Base),
-		Token:    strings.TrimSpace(legacy.Token),
-	}
-	modelSeen := make(map[string]struct{})
-	addChatModel := func(name string) {
-		name = strings.TrimSpace(name)
-		if name == "" {
-			return
-		}
-		if _, ok := modelSeen[name]; ok {
-			return
-		}
-		modelSeen[name] = struct{}{}
-		defaultProvider.Models = append(defaultProvider.Models, ai.ModelConfig{
-			ID:        ai.ModelID(name),
-			Name:      name,
-			Type:      ai.ModelTypeText,
-			Reasoning: defaultReasoning(),
-			Tools:     []ai.ChatTool{ai.ChatToolWebSearch},
-		})
-	}
-	for _, mode := range []legacyai.ModelMode{legacyai.ModelModeCheap, legacyai.ModelModeFast, legacyai.ModelModeNormal} {
-		for _, name := range legacy.ModelPools[mode] {
-			addChatModel(name)
-		}
-		items := make([]AIModelQueueItem, 0, len(legacy.ModelPools[mode]))
-		for _, name := range legacy.ModelPools[mode] {
-			name = strings.TrimSpace(name)
-			if name != "" {
-				items = append(items, AIModelQueueItem{ProviderID: defaultProvider.ID, ModelID: ai.ModelID(name)})
-			}
-		}
-		if len(items) > 0 {
-			config.Queues = append(config.Queues, AIModelQueue{ID: string(mode), Name: string(mode), Type: ai.ModelTypeText, Items: items})
-		}
-	}
-
-	audioProviderID := defaultProvider.ID
-	audioBase, audioToken, audioErr := legacy.AudioProvider()
-	if audioErr != nil {
-		return AIPlatformConfig{}, audioErr
-	}
-	if strings.TrimSpace(audioBase) != defaultProvider.BaseURL || strings.TrimSpace(audioToken) != defaultProvider.Token {
-		audioProviderID = "audio"
-		config.Providers = append(config.Providers, AIProviderConfig{
-			ID:       audioProviderID,
-			Name:     "语音转写",
-			Protocol: AIProviderProtocolOpenAI,
-			BaseURL:  strings.TrimSpace(audioBase),
-			Token:    strings.TrimSpace(audioToken),
-			Models: []ai.ModelConfig{{
-				ID:   "stt-default",
-				Name: strings.TrimSpace(legacy.AudioModel),
-				Type: ai.ModelTypeSTT,
-			}},
-		})
-	} else {
-		defaultProvider.Models = append(defaultProvider.Models, ai.ModelConfig{
-			ID:   "stt-default",
-			Name: strings.TrimSpace(legacy.AudioModel),
-			Type: ai.ModelTypeSTT,
-		})
-	}
-	config.Providers = append([]AIProviderConfig{defaultProvider}, config.Providers...)
-	config.Queues = append(config.Queues, AIModelQueue{
-		ID:   "stt",
-		Name: "语音转写",
-		Type: ai.ModelTypeSTT,
-		Items: []AIModelQueueItem{{
-			ProviderID: audioProviderID,
-			ModelID:    "stt-default",
-		}},
-	})
-	config.Businesses = append(config.Businesses, AIBusinessConfig{
-		Scene:   AISceneTranscribe,
-		Type:    ai.ModelTypeSTT,
-		QueueID: "stt",
-	})
-	for _, scene := range []AIScene{AISceneRewrite, AISceneSummary, AISceneTranslate, AISceneLibraryReviewDigest} {
-		mode := legacy.ModeForScene(scene, legacyai.ModelModeCheap)
-		config.Businesses = append(config.Businesses, AIBusinessConfig{Scene: scene, Type: ai.ModelTypeText, QueueID: string(mode)})
-	}
-	return config, nil
 }
 
 func defaultReasoning() []ai.ReasoningEffort {

@@ -24,45 +24,25 @@ function scoreDataToText(seq: string[], s: LibraryScoreDetailDimension | undefin
 export interface LibraryShareCardProps {
     title: string;
     extra: LibraryExtra;
-    editable?: boolean;
-    onChange?: (extra: LibraryExtra) => void;
     scoreDetail: LibraryScoreDetail | null;
 }
 
-const LibraryShareCard: React.FC<LibraryShareCardProps> = ({title, extra, editable = false, onChange, scoreDetail}) => {
+const LibraryShareCard: React.FC<LibraryShareCardProps> = ({title, extra, scoreDetail}) => {
     const isMobile = useIsMobile();
     const coverUrl = getLibraryCoverDisplayUrl(
         title,
         extra.pictureAddressDetail?.trim() || extra.pictureAddress
     );
 
-    // 复杂模式下也统一使用评分日志读取主评分，兼容历史快照字段。
-    const complexMainScore = useMemo(() => {
-        return getMainScore(extra);
-    }, [extra]);
+    const mainScore = useMemo(() => getMainScore(extra), [extra]);
     const isComplexMode = scoreDetail?.Mode === 'complex';
 
-    // 从日志中获取简单模式的主评分
-    const simpleMainScore = useMemo(() => {
-        if (isComplexMode) return null;
-        return getMainScore(extra);
-    }, [extra, isComplexMode]);
-
-    // 简单模式下的 TextRate 初始值
-    const simpleScoreText = useMemo(() => {
-        if (!simpleMainScore) return "";
-        const index = Math.max(0, Math.min(4, (simpleMainScore.score || 1) - 1));
-        const sign = simpleMainScore.scorePlus ? "+" : simpleMainScore.scoreSub ? "-" : "";
-        return `${SEQ_MAIN[index]}${sign}`;
-    }, [simpleMainScore]);
-
     const mainText = useMemo(() => {
-        const score = complexMainScore;
-        if (!score) return "";
-        const index = Math.max(0, Math.min(4, (score.score || 1) - 1));
-        const sign = score.scorePlus ? "+" : score.scoreSub ? "-" : "";
+        if (!mainScore) return "";
+        const index = Math.max(0, Math.min(4, (mainScore.score || 1) - 1));
+        const sign = mainScore.scorePlus ? "+" : mainScore.scoreSub ? "-" : "";
         return `${SEQ_MAIN[index]}${sign}`;
-    }, [complexMainScore]);
+    }, [mainScore]);
     const mainCommentText = useMemo(() => {
         return (scoreDetail?.Comment || '').trim();
     }, [scoreDetail]);
@@ -85,24 +65,6 @@ const LibraryShareCard: React.FC<LibraryShareCardProps> = ({title, extra, editab
         return `${formatDate(currentRound.startTime)} - ${formatDate(endTime)}`;
     }, [currentRound, currentStatus]);
 
-    const handleMainScoreChange = (text: string) => {
-        if (!onChange) return;
-        // 已废弃字段：主评分快照不再维护，仅保留日志数据源。
-        void text;
-    };
-
-    const handleSubScoreChange = (
-        key: 'objScore' | 'subScore' | 'innovateScore',
-        seq: string[],
-        text: string
-    ) => {
-        if (!onChange) return;
-        // 已废弃字段：复杂评分维度不再写回 extra，仅由评分日志驱动。
-        void key;
-        void seq;
-        void text;
-    };
-
     const fontSizeMain1 = isMobile ? 20 : 24;
     const fontSizeMain2 = isMobile ? 14 : 16;
     const fontSizeSub1 = isMobile ? 15 : 18;
@@ -113,7 +75,6 @@ const LibraryShareCard: React.FC<LibraryShareCardProps> = ({title, extra, editab
         seq: string[],
         initValue: string,
         comment: string,
-        scoreKey: 'objScore' | 'subScore' | 'innovateScore'
     ) => {
         return (
             <Card size="small" bordered style={{borderRadius: 8}}>
@@ -124,9 +85,8 @@ const LibraryShareCard: React.FC<LibraryShareCardProps> = ({title, extra, editab
                     <Col>
                         <TextRate
                             sequence={seq}
-                            editable={editable}
+                            editable={false}
                             initialValue={initValue}
-                            onChange={(t) => handleSubScoreChange(scoreKey, seq, t)}
                             fontSize={fontSizeSub1}
                             fontSize2={fontSizeSub2}
                         />
@@ -242,9 +202,8 @@ const LibraryShareCard: React.FC<LibraryShareCardProps> = ({title, extra, editab
                         <div style={{display: 'flex', justifyContent: 'flex-end', width: '100%'}}>
                             <TextRate
                                 sequence={SEQ_MAIN}
-                                editable={editable}
-                                initialValue={isComplexMode ? mainText : simpleScoreText}
-                                onChange={handleMainScoreChange}
+                                editable={false}
+                                initialValue={mainText}
                                 fontSize={fontSizeMain1}
                                 fontSize2={fontSizeMain2}
                             />
@@ -273,21 +232,18 @@ const LibraryShareCard: React.FC<LibraryShareCardProps> = ({title, extra, editab
                                 SEQ_OBJ,
                                 objText,
                                 scoreDetail?.ObjScore?.Comment || '',
-                                'objScore'
                             )}
                             {renderScoreCard(
                                 '主观感受',
                                 SEQ_SUBJ,
                                 subText,
                                 scoreDetail?.SubScore?.Comment || '',
-                                'subScore'
                             )}
                             {renderScoreCard(
                                 '艺术创新',
                                 SEQ_INNO,
                                 innoText,
                                 scoreDetail?.InnovateScore?.Comment || '',
-                                'innovateScore'
                             )}
                         </>
                     ) : null}

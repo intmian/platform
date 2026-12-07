@@ -149,38 +149,3 @@ export async function loadAdminBookSummary(bookId: string) {
     const detail = await getMoneyRecord(bookId, latest.id);
     return summarizeRecord(detail.record, itemRet.items || [], confirmed.length > 1);
 }
-
-export async function loadAdminDashboardFallback(bookId: string, dashboard: MoneyDashboard) {
-    const records = dashboard.records || [];
-    const items = dashboard.items || [];
-    if (records.length && items.length) {
-        return dashboard;
-    }
-    const [recordRet, itemRet] = await Promise.all([
-        listMoneyRecords(bookId),
-        listMoneyItems(bookId),
-    ]);
-    const confirmed = (recordRet.items || [])
-        .filter((item) => item.status === "confirmed")
-        .sort((a, b) => {
-            if (a.date === b.date) {
-                return String(a.createdAt || "").localeCompare(String(b.createdAt || ""));
-            }
-            return String(a.date || "").localeCompare(String(b.date || ""));
-        });
-    const detailRecords = await Promise.all(confirmed.map(async (item) => {
-        try {
-            const detail = await getMoneyRecord(bookId, item.id);
-            return detail.record;
-        } catch {
-            return null;
-        }
-    }));
-    return {
-        ...dashboard,
-        items: items.length ? items : (itemRet.items || []),
-        records: records.length ? records : detailRecords.filter((record): record is ReconciliationRecord => Boolean(record)),
-        latestRecordId: dashboard.latestRecordId || confirmed[confirmed.length - 1]?.id || "",
-        latestDate: dashboard.latestDate || confirmed[confirmed.length - 1]?.date || "",
-    };
-}

@@ -59,7 +59,7 @@
 - "鸽了"：最新状态是 WAIT、没写原因、持续 30 天以上。写了原因就不算。
 - 默认排序：DOING、WAIT、无状态、TODO、DONE、鸽了、GIVE_UP、ARCHIVED；同状态里收藏优先，再按 `updatedAt` 倒序。
 - `updatedAt` 只在手动"刷新"或最新一条非备注、非时间线截止的记录变化时更新。
-- 封面上传三份：原图 `pictureAddress`、2:3 详情图 `pictureAddressDetail`、480 宽预览图 `picturePreview`。列表读取顺序是预览图优先，详情和分享读取顺序是详情图优先，缺了就逐级回退；旧数据缺图时由前端后台补生成。
+- 封面上传三份：原图 `pictureAddress`、2:3 详情图 `pictureAddressDetail`、480 宽预览图 `picturePreview`。列表读取顺序是预览图优先，详情和分享读取顺序是详情图优先，缺了就逐级回退。
 - 打分时的 AI 助手（`library.reviewNotesDigest`）只读当前周目的备注，只输出优点、缺点、值得记录的点，不自动填任何字段。
 
 ## 例行清单（`Routine*.tsx`、`routineRule.ts`）

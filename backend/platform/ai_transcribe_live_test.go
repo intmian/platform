@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/intmian/mian_go_lib/tool/ai"
-	"github.com/intmian/platform/backend/share"
 	"golang.org/x/term"
 )
 
@@ -53,17 +52,18 @@ func TestLiveAudioProvider(t *testing.T) {
 	}
 	defer file.Close()
 
-	client := ai.NewOpenAIWithModels(baseURL, token, false, share.DefaultAIAudioModel)
+	const liveAudioModel = "gpt-4o-mini-transcribe"
+	client := ai.NewOpenAIWithModels(baseURL, token, false, liveAudioModel)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 	result, err := client.Transcribe(ctx, file, ai.TranscriptionRequest{
-		Model:  share.DefaultAIAudioModel,
+		Model:  liveAudioModel,
 		Prompt: "这是一段用于验证语音转写供应商连通性的中文测试音频。",
 	})
 	if err != nil {
 		t.Fatalf("audio provider transcription failed: %v", err)
 	}
-	t.Logf("audio provider transcription succeeded with %s: %q", share.DefaultAIAudioModel, result.Text)
+	t.Logf("audio provider transcription succeeded with %s: %q", liveAudioModel, result.Text)
 }
 
 func readLiveTestLine(t *testing.T, reader *bufio.Reader, prompt string) string {

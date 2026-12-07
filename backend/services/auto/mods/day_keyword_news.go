@@ -390,10 +390,9 @@ func searchAllKeywordNews(ctx context.Context, newsAI keywordNewsAI, keywords []
 	return groups
 }
 
-// isPausedNewsKeyword 判断关键词是否已暂停。设置页写 #废弃，#已废弃 是旧输入提示留下的写法。
+// isPausedNewsKeyword 判断关键词是否已暂停（以 #废弃 结尾）。
 func isPausedNewsKeyword(keyword string) bool {
-	keyword = strings.TrimSpace(keyword)
-	return strings.HasSuffix(keyword, "#废弃") || strings.HasSuffix(keyword, "#已废弃")
+	return strings.HasSuffix(strings.TrimSpace(keyword), "#废弃")
 }
 
 // activeNewsKeywords 去掉空白和已暂停的关键词。

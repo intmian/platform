@@ -34,7 +34,8 @@ var GDay *Day
 type DayReport struct {
 	Weather      spider.WeatherReturn
 	WeatherIndex spider.IndexReturn
-	Summary      string
+	// Summary 仅在旧日报和摘要生成失败时有值，新日报成功时只写 Digest。
+	Summary      string     `json:",omitempty"`
 	Digest       *DayDigest `json:"digest,omitempty"`
 	BbcNews      []spider.BBCRssItem
 	NytNews      []spider.NYTimesRssItem
@@ -380,7 +381,7 @@ func summary(report *DayReport) error {
 	}
 
 	report.Digest = digest
-	report.Summary = buildSummaryFromDigest(digest)
+	report.Summary = ""
 	return nil
 }
 

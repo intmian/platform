@@ -187,52 +187,6 @@ func normalizeSourceRefs(report *DayReport, refs []string) []string {
 	return result
 }
 
-func buildSummaryFromDigest(digest *DayDigest) string {
-	if digest == nil {
-		return ""
-	}
-
-	parts := []string{}
-	if overview := strings.TrimSpace(digest.Overview); overview != "" {
-		parts = append(parts, "今日概览\n"+overview)
-	}
-	if len(digest.ImportantNews) > 0 {
-		lines := []string{"重要新闻"}
-		for _, item := range digest.ImportantNews {
-			title := strings.TrimSpace(item.Title)
-			summary := strings.TrimSpace(item.Summary)
-			switch {
-			case title == "" && summary == "":
-				continue
-			case title == "":
-				lines = append(lines, summary)
-			case summary == "":
-				lines = append(lines, title)
-			default:
-				lines = append(lines, fmt.Sprintf("%s：%s", title, summary))
-			}
-		}
-		if len(lines) > 1 {
-			parts = append(parts, strings.Join(lines, "\n"))
-		}
-	}
-	if len(digest.KeywordBriefs) > 0 {
-		lines := []string{"关注关键词"}
-		for _, brief := range digest.KeywordBriefs {
-			keyword := strings.TrimSpace(brief.Keyword)
-			summary := strings.TrimSpace(brief.Summary)
-			if keyword == "" || summary == "" {
-				continue
-			}
-			lines = append(lines, fmt.Sprintf("%s：%s", keyword, summary))
-		}
-		if len(lines) > 1 {
-			parts = append(parts, strings.Join(lines, "\n"))
-		}
-	}
-	return strings.Join(parts, "\n")
-}
-
 func buildDailyPushMarkdown(report *DayReport, reportLink string) string {
 	md := misc.MarkdownTool{}
 

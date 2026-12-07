@@ -9,9 +9,8 @@ import {SaveBar} from "./SaveBar";
 
 const {Text} = Typography;
 
-// 后端用关键词结尾的标记判断暂停；#已废弃 是旧写法，下次保存时统一成 #废弃
+// 后端用关键词结尾的 #废弃 标记判断暂停
 const PAUSED_SUFFIX = "#废弃";
-const LEGACY_PAUSED_SUFFIX = "#已废弃";
 const PLACEHOLDER_KEYWORD = "need input";
 // 搜索接口对查询长度有限制，后端会截断到这个长度
 const MAX_KEYWORD_LENGTH = 90;
@@ -68,11 +67,11 @@ function parseKeywords(value: unknown): Keyword[] {
         .map((item) => String(item).trim())
         .filter((item) => item && item !== PLACEHOLDER_KEYWORD)
         .map((item, index) => {
-            const suffix = [LEGACY_PAUSED_SUFFIX, PAUSED_SUFFIX].find((candidate) => item.endsWith(candidate));
+            const paused = item.endsWith(PAUSED_SUFFIX);
             return {
                 id: `keyword-${index}`,
-                text: suffix ? item.slice(0, -suffix.length).trim() : item,
-                enabled: !suffix,
+                text: paused ? item.slice(0, -PAUSED_SUFFIX.length).trim() : item,
+                enabled: !paused,
             };
         });
 }

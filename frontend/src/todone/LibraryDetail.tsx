@@ -410,7 +410,6 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
         pictureAddress: '',
         pictureAddressDetail: '',
         picturePreview: '',
-        pictureAddressPreview: '',
     }), []);
 
     const replaceCoverFields = useCallback((
@@ -429,7 +428,6 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
             pictureAddress: original,
             pictureAddressDetail: detail,
             picturePreview: preview,
-            pictureAddressPreview: preview,
         };
     }, [clearCoverFields]);
 
@@ -670,7 +668,7 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
             const normalizedCoverExtra = replaceCoverFields(localItem.extra, {
                 original: localItem.extra.pictureAddress,
                 detail: localItem.extra.pictureAddressDetail,
-                preview: localItem.extra.picturePreview || localItem.extra.pictureAddressPreview,
+                preview: localItem.extra.picturePreview,
             });
 
             const newItem: LibraryItemFull = {
@@ -1318,10 +1316,6 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
         targetLog.scorePlus = parsedScore.plus;
         targetLog.scoreSub = parsedScore.sub;
         delete targetLog.comment;
-        delete targetLog.scoreMode;
-        delete targetLog.objScore;
-        delete targetLog.subScore;
-        delete targetLog.innovateScore;
 
         let objData: LibraryScoreData | null = null;
         let subData: LibraryScoreData | null = null;
@@ -2103,7 +2097,7 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                                     <Button
                                         danger
                                         icon={<DeleteOutlined/>}
-                                        disabled={!(localItem.extra.pictureAddress?.trim() || localItem.extra.pictureAddressDetail?.trim() || localItem.extra.picturePreview?.trim() || localItem.extra.pictureAddressPreview?.trim())}
+                                        disabled={!(localItem.extra.pictureAddress?.trim() || localItem.extra.pictureAddressDetail?.trim() || localItem.extra.picturePreview?.trim())}
                                         onClick={() => {
                                             const nextItem: LibraryItemFull = {
                                                 ...localItem,
@@ -2704,7 +2698,6 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                         <LibraryShareCard
                             title={localItem.title}
                             extra={localItem.extra}
-                            editable={false}
                             scoreDetail={shareScoreDetail}
                         />
                     </div>

@@ -30,7 +30,6 @@ export function createDefaultLibraryExtra(): LibraryExtra {
         pictureAddress: '',
         pictureAddressDetail: '',
         picturePreview: '',
-        pictureAddressPreview: '',
         author: '',
         year: undefined,
         remark: '',
@@ -89,34 +88,8 @@ export function parseLibraryExtra(note: string): LibraryExtra {
             parsed.pictureAddressDetail = '';
         }
         if (parsed.picturePreview === undefined) {
-            parsed.picturePreview = (parsed.pictureAddressPreview || '').trim();
+            parsed.picturePreview = '';
         }
-        if (parsed.pictureAddressPreview === undefined) {
-            parsed.pictureAddressPreview = (parsed.picturePreview || '').trim();
-        }
-        // `waitReason` 已废弃：统一改为读取最新搁置日志 comment。
-        // 为避免继续使用历史项目层字段，这里解析后主动清理。
-        delete parsed.waitReason;
-
-        parsed.rounds = parsed.rounds.map((round) => ({
-            ...round,
-            logs: round.logs.map((log) => {
-                // 兼容老版本数据：早期会把“添加到库”记录为 note + comment=“添加到库”。
-                // 这里在解析阶段统一归一化为 addToLibrary，确保时间线可被“添加到库”筛选项正确命中。
-                if (
-                    log.type === LibraryLogType.note
-                    && (log.comment || '').trim() === '添加到库'
-                ) {
-                    return {
-                        ...log,
-                        type: LibraryLogType.addToLibrary,
-                        comment: undefined,
-                    };
-                }
-                return log;
-            }),
-        }));
-
         return parsed;
     } catch {
         return createDefaultLibraryExtra();
@@ -125,56 +98,37 @@ export function parseLibraryExtra(note: string): LibraryExtra {
 
 /**
  * 将 LibraryExtra 序列化为 JSON 字符串存入 Task.Note
+ * 只写出当前有效字段，老数据里残留的废弃键在下次保存时自然清掉。
  */
 export function serializeLibraryExtra(extra: LibraryExtra): string {
-    const normalizedExtra = {
-        ...extra,
-    } as LibraryExtra;
-    if (!normalizedExtra.createdAt) {
-        normalizedExtra.createdAt = new Date().toISOString();
-    }
-    if (!normalizedExtra.updatedAt) {
-        normalizedExtra.updatedAt = normalizedExtra.createdAt;
-    }
-    normalizedExtra.pictureAddressDetail = (normalizedExtra.pictureAddressDetail || '').trim();
-    normalizedExtra.picturePreview = (normalizedExtra.picturePreview || normalizedExtra.pictureAddressPreview || '').trim();
-    normalizedExtra.pictureAddressPreview = normalizedExtra.picturePreview;
-    const hasUnmigratedScore = normalizedExtra.rounds.some((round) => (
-        round.logs.some((log) => log.type === LibraryLogType.score && !log.id)
-    ));
-    normalizedExtra.rounds = normalizedExtra.rounds.map((round) => ({
-        ...round,
-        logs: round.logs.map((log) => {
-            if (log.type !== LibraryLogType.score || hasUnmigratedScore) {
-                return log;
-            }
-            const coreLog = {...log};
-            delete coreLog.comment;
-            delete coreLog.scoreMode;
-            delete coreLog.objScore;
-            delete coreLog.subScore;
-            delete coreLog.innovateScore;
-            return coreLog;
-        }),
-    }));
-    // 兼容历史数据：以下字段已废弃，运行时可兜底读取，但保存时统一清空。
-    delete normalizedExtra.status;
-    delete normalizedExtra.todoReason;
-    delete normalizedExtra.waitSince;
-    delete normalizedExtra.todoSince;
-    delete normalizedExtra.timelineCutoffTime;
-    if (!hasUnmigratedScore) {
-        delete normalizedExtra.scoreMode;
-        delete normalizedExtra.objScore;
-        delete normalizedExtra.subScore;
-        delete normalizedExtra.innovateScore;
-        delete normalizedExtra.mainScore;
-        delete normalizedExtra.comment;
-        delete normalizedExtra.mainScoreRoundIndex;
-        delete normalizedExtra.mainScoreLogIndex;
-    }
-    delete normalizedExtra.waitReason;
-    return JSON.stringify(normalizedExtra);
+    const createdAt = extra.createdAt || new Date().toISOString();
+    const updatedAt = extra.updatedAt || createdAt;
+    const cleaned: LibraryExtra = {
+        pictureAddress: (extra.pictureAddress || '').trim(),
+        pictureAddressDetail: (extra.pictureAddressDetail || '').trim(),
+        picturePreview: (extra.picturePreview || '').trim(),
+        author: extra.author || '',
+        ...(extra.year !== undefined ? {year: extra.year} : {}),
+        remark: extra.remark || '',
+        category: extra.category || '',
+        isFavorite: Boolean(extra.isFavorite),
+        currentRound: extra.currentRound,
+        rounds: extra.rounds.map((round) => ({
+            ...round,
+            logs: round.logs.map((log) => {
+                if (log.type !== LibraryLogType.score) {
+                    return log;
+                }
+                const {comment: _comment, ...coreLog} = log;
+                void _comment;
+                return coreLog;
+            }),
+        })),
+        ...(extra.mainScoreID ? {mainScoreID: extra.mainScoreID} : {}),
+        createdAt,
+        updatedAt,
+    };
+    return JSON.stringify(cleaned);
 }
 
 export function touchLibraryUpdatedAt(extra: LibraryExtra): LibraryExtra {
@@ -427,10 +381,9 @@ export function deriveLibraryMeta(extra: LibraryExtra, nowMs: number = Date.now(
     const statusSnapshot: LibraryStatusSnapshot = (() => {
         if (latestStatusLog && latestStatusLog.status !== undefined) {
             if (latestStatusLog.status === LibraryItemStatus.TODO) {
-                const logReason = (latestStatusLog.comment || '').trim();
                 return {
                     status: latestStatusLog.status,
-                    todoReason: logReason || (extra.todoReason || '').trim(),
+                    todoReason: (latestStatusLog.comment || '').trim(),
                     todoSince: latestStatusLog.time,
                 };
             }
@@ -447,58 +400,26 @@ export function deriveLibraryMeta(extra: LibraryExtra, nowMs: number = Date.now(
             };
         }
 
-        if (extra.status === LibraryItemStatus.TODO) {
-            return {
-                status: extra.status,
-                todoReason: (extra.todoReason || '').trim(),
-                todoSince: extra.todoSince,
-            };
-        }
-        if (extra.status === LibraryItemStatus.WAIT) {
-            return {
-                status: extra.status,
-                todoReason: '',
-                waitSince: extra.waitSince,
-            };
-        }
         return {
-            status: extra.status,
+            status: undefined,
             todoReason: '',
         };
     })();
 
-    if (!latestWaitReason) {
-        latestWaitReason = (extra.waitReason || '').trim();
-    }
-
     const isWaitExpiredValue = (() => {
-        const monthMs = 30 * 24 * 60 * 60 * 1000;
-        if (latestStatusLog) {
-            if (latestStatusLog.status !== LibraryItemStatus.WAIT) return false;
-            const reason = (latestStatusLog.comment || '').trim();
-            if (reason) return false;
-            const start = parseTimeMs(latestStatusLog.time);
-            if (Number.isNaN(start)) return false;
-            return (nowMs - start) >= monthMs;
-        }
-
-        if (extra.status !== LibraryItemStatus.WAIT) return false;
-        const reason = (extra.waitReason || '').trim();
-        if (reason) return false;
-        const start = parseTimeMs(extra.waitSince || '');
+        if (!latestStatusLog || latestStatusLog.status !== LibraryItemStatus.WAIT) return false;
+        if ((latestStatusLog.comment || '').trim()) return false;
+        const start = parseTimeMs(latestStatusLog.time);
         if (Number.isNaN(start)) return false;
+        const monthMs = 30 * 24 * 60 * 60 * 1000;
         return (nowMs - start) >= monthMs;
     })();
 
     const selectedMainScore = extra.mainScoreID
         ? extra.rounds.flatMap((round) => round.logs).find((log) => log.type === LibraryLogType.score && log.id === extra.mainScoreID) || null
-        : (() => {
-            if (extra.mainScoreRoundIndex === undefined || extra.mainScoreLogIndex === undefined) return null;
-            const selectedLog = extra.rounds[extra.mainScoreRoundIndex]?.logs[extra.mainScoreLogIndex];
-            return selectedLog?.type === LibraryLogType.score ? selectedLog : null;
-        })();
+        : null;
 
-    const mainScore = selectedMainScore || latestScoreLog || legacyMainScoreToLog(extra);
+    const mainScore = selectedMainScore || latestScoreLog;
     const displayStatus: LibraryDisplayStatusInfo = (() => {
         if (statusSnapshot.status === LibraryItemStatus.ARCHIVED) {
             return {
@@ -544,16 +465,14 @@ export function deriveLibraryMeta(extra: LibraryExtra, nowMs: number = Date.now(
 
 /**
  * 当前状态统一从历史日志推导。
- * 若历史日志不存在，则兜底读取已废弃字段，保证旧数据可读。
  */
 export function getCurrentStatusSnapshot(extra: LibraryExtra): LibraryStatusSnapshot {
     const latestStatusLog = getLatestStatusLog(extra);
     if (latestStatusLog && latestStatusLog.status !== undefined) {
         if (latestStatusLog.status === LibraryItemStatus.TODO) {
-            const logReason = (latestStatusLog.comment || '').trim();
             return {
                 status: latestStatusLog.status,
-                todoReason: logReason || (extra.todoReason || '').trim(),
+                todoReason: (latestStatusLog.comment || '').trim(),
                 todoSince: latestStatusLog.time,
             };
         }
@@ -570,23 +489,8 @@ export function getCurrentStatusSnapshot(extra: LibraryExtra): LibraryStatusSnap
         };
     }
 
-    // 兼容历史存量：当尚无状态日志时，回退到旧字段。
-    if (extra.status === LibraryItemStatus.TODO) {
-        return {
-            status: extra.status,
-            todoReason: (extra.todoReason || '').trim(),
-            todoSince: extra.todoSince,
-        };
-    }
-    if (extra.status === LibraryItemStatus.WAIT) {
-        return {
-            status: extra.status,
-            todoReason: '',
-            waitSince: extra.waitSince,
-        };
-    }
     return {
-        status: extra.status,
+        status: undefined,
         todoReason: '',
     };
 }
@@ -665,11 +569,7 @@ export function getLatestWaitReason(extra: LibraryExtra): string {
         });
     });
 
-    if (latestWaitReason) {
-        return latestWaitReason;
-    }
-    // 兼容历史存量：旧版本等待原因写在项目层 waitReason。
-    return (extra.waitReason || '').trim();
+    return latestWaitReason;
 }
 
 export const LIBRARY_WAIT_EXPIRED_FILTER = 'wait_expired' as const;
@@ -704,31 +604,12 @@ export function isWaitExpired(extra: LibraryExtra): boolean {
     // 规则：仅“搁置超过30天且未填写搁置原因”才视为“鸽了”。
     // 若填写了搁置原因，则一直保持“搁置”，不会进入“鸽了”。
     const latestStatusLog = getLatestStatusLog(extra);
-    if (latestStatusLog) {
-        if (latestStatusLog.status !== LibraryItemStatus.WAIT) return false;
-        const reason = (latestStatusLog.comment || '').trim();
-        if (reason) return false;
-        const start = new Date(latestStatusLog.time).getTime();
-        if (Number.isNaN(start)) return false;
-        const monthMs = 30 * 24 * 60 * 60 * 1000;
-        return (Date.now() - start) >= monthMs;
-    }
-
-    // 兼容历史存量：无状态日志时，回退旧字段。
-    if (extra.status !== LibraryItemStatus.WAIT) return false;
-    const reason = (extra.waitReason || '').trim();
-    if (reason) return false;
-    const start = new Date(extra.waitSince || '').getTime();
+    if (!latestStatusLog || latestStatusLog.status !== LibraryItemStatus.WAIT) return false;
+    if ((latestStatusLog.comment || '').trim()) return false;
+    const start = new Date(latestStatusLog.time).getTime();
     if (Number.isNaN(start)) return false;
     const monthMs = 30 * 24 * 60 * 60 * 1000;
     return (Date.now() - start) >= monthMs;
-}
-
-/**
- * @deprecated 状态缓存字段已废弃，状态改为从历史日志实时推导。
- */
-export function syncStatusCacheFromLogs(extra: LibraryExtra): LibraryExtra {
-    return extra;
 }
 
 export function getDisplayStatusInfo(extra: LibraryExtra): {name: string; color: string; isExpiredWait: boolean} {
@@ -846,8 +727,6 @@ export function startNewRound(extra: LibraryExtra, roundName: string): LibraryEx
  */
 export function setMainScore(extra: LibraryExtra, scoreID: string): LibraryExtra {
     extra.mainScoreID = scoreID;
-    delete extra.mainScoreRoundIndex;
-    delete extra.mainScoreLogIndex;
     return extra;
 }
 
@@ -858,22 +737,10 @@ export function normalizeMainScoreSelection(extra: LibraryExtra): LibraryExtra {
         ));
         if (selected) return extra;
     }
-    const currentRoundIndex = extra.mainScoreRoundIndex;
-    const currentLogIndex = extra.mainScoreLogIndex;
 
-    if (currentRoundIndex !== undefined && currentLogIndex !== undefined) {
-        const currentRound = extra.rounds[currentRoundIndex];
-        const currentLog = currentRound?.logs[currentLogIndex];
-        if (currentLog?.type === LibraryLogType.score) {
-            if (currentLog.id) extra.mainScoreID = currentLog.id;
-            delete extra.mainScoreRoundIndex;
-            delete extra.mainScoreLogIndex;
-            return extra;
-        }
-    }
-
-    let latestRoundIndex: number | undefined;
-    let latestLogIndex: number | undefined;
+    let latestLog: LibraryLogEntry | undefined;
+    let latestRoundIndex = -1;
+    let latestLogIndex = -1;
     let latestTimeMs = Number.MIN_SAFE_INTEGER;
 
     extra.rounds.forEach((round, roundIndex) => {
@@ -885,14 +752,14 @@ export function normalizeMainScoreSelection(extra: LibraryExtra): LibraryExtra {
             const timeMs = new Date(log.time).getTime();
             const safeTimeMs = Number.isNaN(timeMs) ? Number.MIN_SAFE_INTEGER : timeMs;
             if (
-                latestRoundIndex === undefined ||
-                latestLogIndex === undefined ||
+                !latestLog ||
                 safeTimeMs > latestTimeMs ||
                 (safeTimeMs === latestTimeMs && (
                     roundIndex > latestRoundIndex ||
                     (roundIndex === latestRoundIndex && logIndex > latestLogIndex)
                 ))
             ) {
+                latestLog = log;
                 latestRoundIndex = roundIndex;
                 latestLogIndex = logIndex;
                 latestTimeMs = safeTimeMs;
@@ -900,22 +767,12 @@ export function normalizeMainScoreSelection(extra: LibraryExtra): LibraryExtra {
         });
     });
 
-    if (latestRoundIndex === undefined || latestLogIndex === undefined) {
+    if (!latestLog?.id) {
         delete extra.mainScoreID;
-        delete extra.mainScoreRoundIndex;
-        delete extra.mainScoreLogIndex;
         return extra;
     }
 
-    const latestLog = extra.rounds[latestRoundIndex].logs[latestLogIndex];
-    if (latestLog.id) {
-        extra.mainScoreID = latestLog.id;
-        delete extra.mainScoreRoundIndex;
-        delete extra.mainScoreLogIndex;
-    } else {
-        extra.mainScoreRoundIndex = latestRoundIndex;
-        extra.mainScoreLogIndex = latestLogIndex;
-    }
+    extra.mainScoreID = latestLog.id;
     return extra;
 }
 
@@ -928,11 +785,6 @@ export function getMainScore(extra: LibraryExtra): LibraryLogEntry | null {
             const selected = round.logs.find((log) => log.type === LibraryLogType.score && log.id === extra.mainScoreID);
             if (selected) return selected;
         }
-    }
-    if (extra.mainScoreRoundIndex !== undefined && extra.mainScoreLogIndex !== undefined) {
-        const round = extra.rounds[extra.mainScoreRoundIndex];
-        const scoreLog = round?.logs[extra.mainScoreLogIndex];
-        if (scoreLog?.type === LibraryLogType.score) return scoreLog;
     }
     let latest: LibraryLogEntry | null = null;
     let latestMs = Number.MIN_SAFE_INTEGER;
@@ -954,50 +806,7 @@ export function getMainScore(extra: LibraryExtra): LibraryLogEntry | null {
             }
         });
     });
-    return latest || legacyMainScoreToLog(extra);
-}
-
-export interface LibraryComplexScoreSnapshot {
-    mode: 'simple' | 'complex';
-    objScore?: LibraryExtra['objScore'];
-    subScore?: LibraryExtra['subScore'];
-    innovateScore?: LibraryExtra['innovateScore'];
-}
-
-/**
- * 复杂评分相关数据优先从评分日志读取；
- * 若日志中不存在（历史数据），再兜底读取已废弃的 extra 字段。
- */
-export function getComplexScoreSnapshot(extra: LibraryExtra, scoreLog?: LibraryLogEntry | null): LibraryComplexScoreSnapshot {
-    const targetScoreLog = scoreLog || getMainScore(extra);
-    if (targetScoreLog?.type === LibraryLogType.score) {
-        let mode = targetScoreLog.scoreMode;
-        if (!mode && (targetScoreLog.objScore || targetScoreLog.subScore || targetScoreLog.innovateScore)) {
-            mode = 'complex';
-        }
-        if (mode === 'complex') {
-            return {
-                mode: 'complex',
-                objScore: targetScoreLog.objScore,
-                subScore: targetScoreLog.subScore,
-                innovateScore: targetScoreLog.innovateScore,
-            };
-        }
-        if (mode === 'simple') {
-            return {mode: 'simple'};
-        }
-    }
-
-    const legacyMode = extra.scoreMode === 'complex' ? 'complex' : 'simple';
-    if (legacyMode === 'complex') {
-        return {
-            mode: 'complex',
-            objScore: extra.objScore,
-            subScore: extra.subScore,
-            innovateScore: extra.innovateScore,
-        };
-    }
-    return {mode: 'simple'};
+    return latest;
 }
 
 /**
@@ -1060,7 +869,6 @@ export function extractTimeline(items: LibraryItemFull[]): TimelineEntry[] {
                     pictureAddress: item.extra.pictureAddress,
                     pictureAddressDetail: item.extra.pictureAddressDetail,
                     picturePreview: item.extra.picturePreview,
-                    pictureAddressPreview: item.extra.pictureAddressPreview,
                     roundName: round.name,
                     logType: log.type,
                     status: log.status,
@@ -1176,7 +984,6 @@ export function getLibraryCoverDisplayUrl(title: string, pictureAddress?: string
 export function getLibraryPreviewCoverUrl(extra: LibraryExtra): string {
     return (
         extra.picturePreview?.trim()
-        || extra.pictureAddressPreview?.trim()
         || extra.pictureAddress?.trim()
         || ''
     );
@@ -1187,7 +994,6 @@ export function getLibraryDetailCoverUrl(extra: LibraryExtra): string {
         extra.pictureAddressDetail?.trim()
         || extra.pictureAddress?.trim()
         || extra.picturePreview?.trim()
-        || extra.pictureAddressPreview?.trim()
         || ''
     );
 }
@@ -1294,71 +1100,5 @@ function getTimelineCutoffTime(extra: LibraryExtra): number | undefined {
         }
     }
 
-    if (latestMs !== undefined) {
-        return latestMs;
-    }
-    // 兼容历史存量：早期仅写项目层 timelineCutoffTime。
-    if (extra.timelineCutoffTime) {
-        const value = new Date(extra.timelineCutoffTime).getTime();
-        if (!Number.isNaN(value)) {
-            return value;
-        }
-    }
-    return undefined;
-}
-
-function legacyMainScoreToLog(extra: LibraryExtra): LibraryLogEntry | null {
-    // 兼容历史存量：无评分日志时，兜底读取已废弃的 extra.mainScore / extra.comment。
-    if (!extra.mainScore || extra.mainScore.value <= 0) {
-        return null;
-    }
-    const legacyMode = extra.scoreMode === 'complex' ? 'complex' : 'simple';
-    return {
-        type: LibraryLogType.score,
-        time: extra.updatedAt || extra.createdAt,
-        score: extra.mainScore.value,
-        scorePlus: extra.mainScore.plus,
-        scoreSub: extra.mainScore.sub,
-        comment: (extra.mainScore.comment || extra.comment || '').trim() || undefined,
-        scoreMode: legacyMode,
-        objScore: legacyMode === 'complex' ? extra.objScore : undefined,
-        subScore: legacyMode === 'complex' ? extra.subScore : undefined,
-        innovateScore: legacyMode === 'complex' ? extra.innovateScore : undefined,
-    };
-}
-
-function migrateLegacyComplexScoreFields(extra: LibraryExtra): void {
-    if (extra.scoreMode !== 'complex') {
-        return;
-    }
-    if (!extra.objScore && !extra.subScore && !extra.innovateScore) {
-        return;
-    }
-
-    const selectedRoundIndex = extra.mainScoreRoundIndex;
-    const selectedLogIndex = extra.mainScoreLogIndex;
-    if (selectedRoundIndex !== undefined && selectedLogIndex !== undefined) {
-        const selectedLog = extra.rounds[selectedRoundIndex]?.logs[selectedLogIndex];
-        if (selectedLog?.type === LibraryLogType.score) {
-            selectedLog.scoreMode = 'complex';
-            if (selectedLog.objScore === undefined) selectedLog.objScore = extra.objScore;
-            if (selectedLog.subScore === undefined) selectedLog.subScore = extra.subScore;
-            if (selectedLog.innovateScore === undefined) selectedLog.innovateScore = extra.innovateScore;
-            return;
-        }
-    }
-
-    // 没有主评分索引时，回填到最新一条评分日志，避免保存时丢失历史复杂评分信息。
-    for (let i = extra.rounds.length - 1; i >= 0; i--) {
-        const round = extra.rounds[i];
-        for (let j = round.logs.length - 1; j >= 0; j--) {
-            const log = round.logs[j];
-            if (log.type !== LibraryLogType.score) continue;
-            log.scoreMode = 'complex';
-            if (log.objScore === undefined) log.objScore = extra.objScore;
-            if (log.subScore === undefined) log.subScore = extra.subScore;
-            if (log.innovateScore === undefined) log.innovateScore = extra.innovateScore;
-            return;
-        }
-    }
+    return latestMs;
 }

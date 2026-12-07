@@ -3,7 +3,7 @@ import {useNavigate, useParams} from "react-router-dom";
 import {Alert, AutoComplete, Button, Checkbox, Empty, Input, Modal, Select, Spin, Table, message} from "antd";
 import type {ColumnsType} from "antd/es/table";
 import {DeleteOutlined, PlusOutlined, SaveOutlined} from "@ant-design/icons";
-import {grantMoneyDashboard, itemTypeLabel, listMoneyBooks, listMoneyItems, normalizeMoneyItemType, updateMoneyBook, updateMoneyItems, MONEY_ITEM_TYPES} from "./moneyApi";
+import {grantMoneyDashboard, itemTypeLabel, listMoneyBooks, listMoneyItems, updateMoneyBook, updateMoneyItems, MONEY_ITEM_TYPES} from "./moneyApi";
 import {MoneyBook, MoneyItem} from "./types";
 import {MoneyShell, PageHeader, EditableStringList} from "./components";
 import {orderedStrings} from "./utils";
@@ -95,10 +95,7 @@ export function MoneyConfigPage() {
         try {
             const [bookRet, itemRet] = await Promise.all([listMoneyBooks(), listMoneyItems(bookId)]);
             const nextBook = bookRet.books.find((item) => item.id === bookId) || null;
-            const nextItems = (itemRet.items || []).map((item) => ({
-                ...item,
-                type: normalizeMoneyItemType(item.type),
-            }));
+            const nextItems = itemRet.items || [];
             const nextViewerUsers = nextBook?.viewerUsers || [];
             setBook(nextBook);
             setViewerUsers(nextViewerUsers);
@@ -123,7 +120,7 @@ export function MoneyConfigPage() {
 
     const typeOptions = useMemo(() => orderedStrings([
         ...MONEY_ITEM_TYPES,
-        ...items.map((item) => normalizeMoneyItemType(item.type)),
+        ...items.map((item) => item.type),
     ]).map((value) => ({value})), [items]);
 
     const typeInput = (record: MoneyItem, index: number) => <AutoComplete

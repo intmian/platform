@@ -5,7 +5,7 @@ import {formatMoney, formatRate, getMoneyDashboard} from "./moneyApi";
 import {MoneyDashboard, MoneyDashboardTrendItem, MoneySummary} from "./types";
 import {MoneyShell, PageHeader, useIsAdmin, MoneyMetric} from "./components";
 import {signedClass} from "./utils";
-import {sortRecordsAsc, summarizeRecord, dashboardTrendItems, loadAdminDashboardFallback} from "./summary";
+import {sortRecordsAsc, summarizeRecord, dashboardTrendItems} from "./summary";
 import {buildStructureTree, StructureTree} from "./structure";
 
 function DashboardSummary({summary, latestDate}: { summary: MoneySummary, latestDate: string }) {
@@ -143,14 +143,13 @@ export function MoneyDashboardPage() {
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const nextDashboard = await getMoneyDashboard(bookId);
-            setDashboard(isAdmin ? await loadAdminDashboardFallback(bookId, nextDashboard) : nextDashboard);
+            setDashboard(await getMoneyDashboard(bookId));
         } catch {
             message.error("看板加载失败");
         } finally {
             setLoading(false);
         }
-    }, [bookId, isAdmin]);
+    }, [bookId]);
 
     useEffect(() => {
         if (bookId) {

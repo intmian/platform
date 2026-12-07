@@ -2,7 +2,6 @@ package share
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 
 	aiv2 "github.com/intmian/mian_go_lib/tool/ai/v2"
@@ -30,139 +29,14 @@ func newTestAIConfig(t *testing.T) *xstorage.CfgExt {
 	return cfg
 }
 
-func TestGetAIConfigAudioModelDefault(t *testing.T) {
+func TestGetAIPlatformConfigEmptyReturnsDefaultV2(t *testing.T) {
 	cfg := newTestAIConfig(t)
-	conf, err := GetAIConfig(cfg)
+	loaded, err := GetAIPlatformConfig(cfg)
 	if err != nil {
-		t.Fatalf("GetAIConfig failed: %v", err)
+		t.Fatalf("GetAIPlatformConfig failed: %v", err)
 	}
-	if conf.AudioModel != "gpt-4o-mini-transcribe" {
-		t.Fatalf("AudioModel = %q, want gpt-4o-mini-transcribe", conf.AudioModel)
-	}
-}
-
-func TestGetAIConfigAudioModelOverride(t *testing.T) {
-	cfg := newTestAIConfig(t)
-	raw, err := json.Marshal("custom-transcribe-model")
-	if err != nil {
-		t.Fatalf("marshal failed: %v", err)
-	}
-	if err := cfg.Set("PLAT.openai.audio.model", string(raw)); err != nil {
-		t.Fatalf("set audio model failed: %v", err)
-	}
-	conf, err := GetAIConfig(cfg)
-	if err != nil {
-		t.Fatalf("GetAIConfig failed: %v", err)
-	}
-	if conf.AudioModel != "custom-transcribe-model" {
-		t.Fatalf("AudioModel = %q, want custom-transcribe-model", conf.AudioModel)
-	}
-}
-
-func TestGetAIConfigAudioProviderFallsBackToDefault(t *testing.T) {
-	cfg := newTestAIConfig(t)
-	conf, err := GetAIConfig(cfg)
-	if err != nil {
-		t.Fatalf("GetAIConfig failed: %v", err)
-	}
-	base, token, err := conf.AudioProvider()
-	if err != nil {
-		t.Fatalf("AudioProvider failed: %v", err)
-	}
-	if base != conf.Base || token != conf.Token {
-		t.Fatalf("AudioProvider = (%q, %q), want default (%q, %q)", base, token, conf.Base, conf.Token)
-	}
-}
-
-func TestGetAIConfigAudioProviderOverride(t *testing.T) {
-	cfg := newTestAIConfig(t)
-	setTestAIConfigString(t, cfg, "PLAT.openai.audio.base", "https://audio.example.com/v1")
-	setTestAIConfigString(t, cfg, "PLAT.openai.audio.token", "audio-token")
-
-	conf, err := GetAIConfig(cfg)
-	if err != nil {
-		t.Fatalf("GetAIConfig failed: %v", err)
-	}
-	base, token, err := conf.AudioProvider()
-	if err != nil {
-		t.Fatalf("AudioProvider failed: %v", err)
-	}
-	if base != "https://audio.example.com/v1" || token != "audio-token" {
-		t.Fatalf("AudioProvider = (%q, %q), want audio override", base, token)
-	}
-}
-
-func TestGetAIConfigAudioProviderRejectsPartialOverride(t *testing.T) {
-	tests := []struct {
-		name  string
-		key   string
-		value string
-	}{
-		{name: "base only", key: "PLAT.openai.audio.base", value: "https://audio.example.com/v1"},
-		{name: "token only", key: "PLAT.openai.audio.token", value: "audio-token"},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			cfg := newTestAIConfig(t)
-			setTestAIConfigString(t, cfg, tt.key, tt.value)
-			conf, err := GetAIConfig(cfg)
-			if err != nil {
-				t.Fatalf("GetAIConfig failed: %v", err)
-			}
-			if _, _, err := conf.AudioProvider(); err == nil {
-				t.Fatal("AudioProvider should reject partial override")
-			}
-		})
-	}
-}
-
-func setTestAIConfigString(t *testing.T, cfg *xstorage.CfgExt, key string, value string) {
-	t.Helper()
-	raw, err := json.Marshal(value)
-	if err != nil {
-		t.Fatalf("marshal failed: %v", err)
-	}
-	if err := cfg.Set(key, string(raw)); err != nil {
-		t.Fatalf("set %s failed: %v", key, err)
-	}
-}
-
-func TestAIPlatformConfigNormalizesVersionOneBindings(t *testing.T) {
-	config := AIPlatformConfig{
-		Version: 1,
-		Providers: []AIProviderConfig{{
-			ID:               "default",
-			Name:             "Default",
-			LegacySourceType: aiv2.ProviderSourceTypeDeepSeek,
-			BaseURL:          "https://api.deepseek.com",
-			Models: []aiv2.ModelConfig{
-				{ID: "text-model", Name: "text-upstream", Type: aiv2.ModelType("chat")},
-				{ID: "stt-model", Name: "stt-upstream", Type: aiv2.ModelTypeSTT},
-			},
-		}},
-		Queues: []AIModelQueue{
-			{ID: "text", Items: []AIModelQueueItem{{ProviderID: "default", ModelID: "text-model"}}},
-			{ID: "stt", Items: []AIModelQueueItem{{ProviderID: "default", ModelID: "stt-model"}}},
-		},
-		LegacyScenes:     []AIBusinessConfig{{Scene: AISceneRewrite, QueueID: "text"}},
-		LegacySTTQueueID: "stt",
-	}
-
-	config.normalize()
-	if err := config.Validate(); err != nil {
-		t.Fatalf("normalized config validation failed: %v", err)
-	}
-	if config.Version != 2 || config.Providers[0].Protocol != AIProviderProtocolDeepSeek {
-		t.Fatalf("version/protocol not normalized: %#v", config)
-	}
-	if config.Providers[0].Models[0].Type != aiv2.ModelTypeText || config.Queues[0].Type != aiv2.ModelTypeText {
-		t.Fatalf("text model/queue type not normalized: %#v", config)
-	}
-	if len(config.Businesses) != len(fixedAIBusinesses) {
-		t.Fatalf("business bindings = %d, want %d", len(config.Businesses), len(fixedAIBusinesses))
-	}
-	if queueID, err := config.QueueIDForScene(AISceneTranscribe, aiv2.ModelTypeSTT); err != nil || queueID != "stt" {
-		t.Fatalf("transcribe binding = %q, %v", queueID, err)
+	if loaded.Version != 2 || len(loaded.Businesses) != len(fixedAIBusinesses) {
+		t.Fatalf("unexpected default v2 config: %#v", loaded)
 	}
 }
 
@@ -218,43 +92,6 @@ func TestResolveAIModelCallProtocolInheritsProviderByModelType(t *testing.T) {
 	got, err = ResolveAIModelCallProtocol(AIProviderProtocolOpenAI, realtimeOverride)
 	if err != nil || got != aiv2.ModelCallProtocolDashScopeFunASRRealtime {
 		t.Fatalf("realtime override protocol = %q, %v", got, err)
-	}
-}
-
-func TestAIPlatformConfigMigratesDeepSeekThinking(t *testing.T) {
-	config := AIPlatformConfig{
-		Version: 2,
-		Providers: []AIProviderConfig{{
-			ID:       "deepseek",
-			Protocol: AIProviderProtocolDeepSeek,
-			BaseURL:  "https://api.deepseek.com",
-			Token:    "test-token",
-			Models: []aiv2.ModelConfig{{
-				ID:        "reasoner",
-				Name:      "deepseek-reasoner",
-				Type:      aiv2.ModelTypeText,
-				Reasoning: []aiv2.ReasoningEffort{aiv2.ReasoningEffortHigh},
-			}},
-		}},
-		Queues: []AIModelQueue{{
-			ID:   "reasoning",
-			Type: aiv2.ModelTypeText,
-			Items: []AIModelQueueItem{{
-				ProviderID:      "deepseek",
-				ModelID:         "reasoner",
-				ReasoningEffort: aiv2.ReasoningEffortHigh,
-				Thinking:        aiv2.ThinkingTypeEnabled,
-			}},
-		}},
-		Businesses: []AIBusinessConfig{{Scene: AISceneRewrite, Type: aiv2.ModelTypeText, QueueID: "reasoning"}},
-	}
-	config.normalize()
-	item := config.Queues[0].Items[0]
-	if item.Thinking != aiv2.ThinkingTypeUnset || item.ReasoningEffort != aiv2.ReasoningEffortHigh {
-		t.Fatalf("DeepSeek thinking was not migrated: %#v", item)
-	}
-	if err := config.Validate(); err != nil {
-		t.Fatalf("DeepSeek config validation failed: %v", err)
 	}
 }
 

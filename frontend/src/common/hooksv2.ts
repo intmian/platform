@@ -1,8 +1,5 @@
 import {useState} from "react";
 
-// 屏幕尺寸判断统一放在 breakpoints.ts，这里只是转发，旧的导入不用改
-export {ScreenType, useScreenType, useIsMobile} from "./breakpoints";
-
 export function useStateWithLocal<T>(localKey: string, initialValue: T): [T, (value: T) => void] {
     const [state, setState] = useState<T>(() => {
         try {

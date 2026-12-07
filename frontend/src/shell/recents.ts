@@ -15,13 +15,6 @@ let user = "";
 let list: RecentPage[] = [];
 const listeners = new Set<() => void>();
 
-// 以前最近记录存在 localStorage（shell:recents:<用户>），现在不存了，顺手清掉旧数据
-try {
-    Object.keys(localStorage).filter((k) => k.startsWith("shell:recents:")).forEach((k) => localStorage.removeItem(k));
-} catch {
-    // 拿不到 localStorage 就不管了
-}
-
 function emit() {
     listeners.forEach((l) => l());
 }
