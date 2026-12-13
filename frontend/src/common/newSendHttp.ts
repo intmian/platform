@@ -202,7 +202,7 @@ export interface KeywordNewsItem {
     published: string; // 新数据是 YYYY-MM-DD（拿不准时为空）；从旧 GoogleNews 转换来的是完整时间
     summary: string;
     kind?: string; // 新闻、爆料、前瞻、讨论
-    caution?: string; // 来源可靠性提醒，例如"内宣媒体"
+    caution?: string; // 模型对名单之外来源的判断：枪媒、谣媒（旧日报是"内宣媒体"这类短语）
 }
 
 export interface KeywordNewsGroup {
@@ -240,9 +240,16 @@ export interface GetReportReq {
     DayString: string
 }
 
+// 不可信来源名单的一项，见 report/mediaMarks.ts
+export interface MediaMark {
+    match: string;
+    label: string; // 枪媒、谣媒
+}
+
 export interface GetReportRet {
     Suc: boolean
     Report: DayReport
+    MediaMarks?: MediaMark[]
 }
 
 export type GetWholeReportReq = object
@@ -250,6 +257,7 @@ export type GetWholeReportReq = object
 export interface GetWholeReportRet {
     Suc: boolean
     Report: WholeReport
+    MediaMarks?: MediaMark[]
 }
 
 export type GetReportListReq = object
@@ -275,6 +283,16 @@ export function sendGetReport(req: GetReportReq, callback: (ret: { data: GetRepo
 export interface GetSharedReportReq {
     DayString: string
     Token: string
+}
+
+export interface SetMediaMarksRet {
+    Suc: boolean
+    Marks: MediaMark[]
+}
+
+// 整份覆盖名单，需要 auto 权限
+export function sendSetMediaMarks(req: { Marks: MediaMark[] }, callback: (ret: { data: SetMediaMarksRet, ok: boolean }) => void) {
+    uniCallback<SetMediaMarksRet>(auto_api_base_url + 'setMediaMarks', req, callback);
 }
 
 export function sendGetSharedReport(req: GetSharedReportReq, callback: (ret: { data: GetReportRet, ok: boolean }) => void) {

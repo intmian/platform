@@ -1,4 +1,4 @@
-import {useEffect, useMemo, useState} from "react";
+import {ReactNode, useEffect, useMemo, useState} from "react";
 import {useNavigate, useParams, useSearchParams} from "react-router-dom";
 import {Button, DatePicker, Dropdown, Empty, message, Modal, Skeleton} from "antd";
 import {DownOutlined, EllipsisOutlined, LeftOutlined, RightOutlined} from "@ant-design/icons";
@@ -9,11 +9,14 @@ import {
     sendGetReportList,
     sendGetSharedReport,
     sendGetWholeReport,
+    sendSetMediaMarks,
 } from "../common/newSendHttp";
+import type {MediaMark} from "../common/newSendHttp";
 import {useAuth} from "../common/loginCtx";
 import {useAppTitle, useIsAppActive} from "../shell/runtime";
 import {DayView, RawNews, ReportData} from "./ReportView";
 import {keywordNewsOf} from "./keywordNews";
+import {MediaMarksContext} from "./mediaMarks";
 import "./report.css";
 
 // 日报页：顶上是日期（左右箭头翻天、点日期选日子），下面是这一天的正文。
@@ -26,7 +29,7 @@ const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "�
 type LoadState =
     | { status: "loading" }
     | { status: "missing" }
-    | { status: "ready"; report: ReportData };
+    | { status: "ready"; report: ReportData; marks: MediaMark[] };
 
 function ReportPanel() {
     const {date} = useParams();
@@ -36,6 +39,7 @@ function ReportPanel() {
     const shareToken = params.get("t") || "";
     const shared = !auth.loginInfo.isValid();
     const isWhole = date === "whole";
+    const canEditMarks = auth.loginInfo.hasAnyPermission(["admin", "auto"]);
     const selected = date && (isWhole || DATE_RE.test(date)) ? date : "";
 
     // 地址不合法（空、旧的区间地址 a_b 等）时换成今天或区间的最后一天
@@ -68,8 +72,27 @@ function ReportPanel() {
         {state.status === "missing" && <MissingView whole={isWhole} shared={shared} onLogin={() => navigate(`/day-report/${selected}`)}/>}
         {state.status === "ready" && (isWhole
             ? <WholeView report={state.report}/>
-            : <DayView report={state.report}/>)}
+            : <MediaMarksProvider initial={state.marks} canEdit={canEditMarks}>
+                <DayView report={state.report}/>
+            </MediaMarksProvider>)}
     </div>;
+}
+
+// 名单在页面上随标随改：先用接口返回的，保存成功后换成后端清洗过的那份
+function MediaMarksProvider({initial, canEdit, children}: { initial: MediaMark[]; canEdit: boolean; children: ReactNode }) {
+    const [marks, setMarks] = useState(initial);
+    useEffect(() => setMarks(initial), [initial]);
+    const save = (next: MediaMark[], done?: string) => {
+        sendSetMediaMarks({Marks: next}, (ret) => {
+            if (!ret.ok) {
+                message.error("保存名单失败");
+                return;
+            }
+            setMarks(ret.data.Marks || []);
+            if (done) message.success(done);
+        });
+    };
+    return <MediaMarksContext.Provider value={{marks, canEdit, save}}>{children}</MediaMarksContext.Provider>;
 }
 
 function useReportList(enabled: boolean) {
@@ -93,16 +116,16 @@ function useReport(selected: string, shareToken: string | null): LoadState {
         setState({status: "loading"});
         // 切换太快时丢掉过期的回包
         let stale = false;
-        const done = (ok: boolean, report?: ReportData) => {
+        const done = (ok: boolean, report?: ReportData, marks?: MediaMark[]) => {
             if (stale) return;
-            setState(ok && report ? {status: "ready", report} : {status: "missing"});
+            setState(ok && report ? {status: "ready", report, marks: marks || []} : {status: "missing"});
         };
         if (shareToken !== null) {
-            sendGetSharedReport({DayString: selected, Token: shareToken}, (ret) => done(ret.ok, ret.data.Report));
+            sendGetSharedReport({DayString: selected, Token: shareToken}, (ret) => done(ret.ok, ret.data.Report, ret.data.MediaMarks));
         } else if (selected === "whole") {
-            sendGetWholeReport({}, (ret) => done(ret.ok, ret.data.Report));
+            sendGetWholeReport({}, (ret) => done(ret.ok, ret.data.Report, ret.data.MediaMarks));
         } else {
-            sendGetReport({DayString: selected}, (ret) => done(ret.ok, ret.data.Report));
+            sendGetReport({DayString: selected}, (ret) => done(ret.ok, ret.data.Report, ret.data.MediaMarks));
         }
         return () => {
             stale = true;

@@ -34,7 +34,7 @@ type KeywordNewsItem struct {
 	Summary   string `json:"summary"`
 	// Kind 是内容类型：新闻、爆料、前瞻、讨论。
 	Kind string `json:"kind,omitempty"`
-	// Caution 是模型对来源可靠性的提醒，例如"内宣媒体"，可靠时为空。
+	// Caution 是模型对名单之外来源的判断：枪媒、谣媒，可靠时为空。11 月 18 日至 12 月 13 日的旧日报里是"内宣媒体""疑似收钱发稿"这类短语。
 	Caution string `json:"caution,omitempty"`
 }
 
@@ -76,6 +76,8 @@ func (a platformKeywordNewsAI) Request(ctx context.Context, req backendshare.AIT
 type keywordNewsCandidate struct {
 	backendshare.AIWebSearchResult
 	Published string
+	// Blocked 是读者媒体名单的标注（枪媒、谣媒），不在名单上为空。
+	Blocked string
 }
 
 // keywordNewsSelection 是模型对一条候选的处理结果，Ref 是候选编号，链接由代码按编号取，模型编不出来。
@@ -97,8 +99,9 @@ func keywordNewsSchema() *ai.ChatJSONSchema {
 		"required":             []string{"ref", "title", "source", "published", "kind", "caution", "summary"},
 		"properties": map[string]any{
 			"ref":   map[string]any{"type": "integer"},
-			"title": str, "source": str, "published": str, "caution": str, "summary": str,
-			"kind": map[string]any{"type": "string", "enum": []string{"新闻", "爆料", "前瞻", "讨论"}},
+			"title": str, "source": str, "published": str, "summary": str,
+			"kind":    map[string]any{"type": "string", "enum": []string{"新闻", "爆料", "前瞻", "讨论"}},
+			"caution": map[string]any{"type": "string", "enum": []string{"", "枪媒", "谣媒"}},
 		},
 	}
 	return &ai.ChatJSONSchema{
@@ -174,10 +177,13 @@ func buildKeywordNewsPrompt(keyword string, day string, candidates []keywordNews
 - 讨论：论坛、Reddit、社交媒体上有信息量的帖子。
 不收：导购、促销降价、选购指南、使用教程、SEO 拼凑稿，以及只是字面上碰到关键词的内容。
 
-来源不设黑名单，都可以收，但要判断来源是否可靠，有问题时写在 caution 字段（12 字以内），可靠就留空：
-- 内宣媒体：官方宣传口径、立场先行，涉及政治、中美关系、外国公司时尤其要留意，例如观察者网、风闻、环球网、环球时报。
-- 收钱发稿：平台号或自媒体收钱写黑稿、软文，例如汽车之家、车家号。针对某个品牌的负面内容要特别留意。
-- 以上只是举例，请按来源性质自行判断同类来源。caution 只用于这两类来源问题，写成"内宣媒体"或"疑似收钱发稿"这样的短语；爆料未证实、论坛个人说法、厂商宣传、报道角度都不写。
+来源可靠性：
+- 候选里的"名单"一列是读者自己拉黑的来源：枪媒是收钱写黑稿、软文的，谣媒是内宣媒体。名单上的照常收录，caution 留空，系统会打标。
+- 名单之外的来源由你判断，同类来源在 caution 里写"枪媒"或"谣媒"，否则留空：
+  - 枪媒：平台号、自媒体收钱写黑稿或软文。针对某个品牌的极端负面或吹捧要特别留意。
+  - 谣媒：官方宣传口径、立场先行，涉及政治、中美关系、外国公司时尤其要留意。
+  - 平台的论坛、社区和自媒体号算作平台本身。
+  - 爆料没证实、厂商自己的宣传、报道角度，都不算来源问题。
 
 要求：
 - 关键词可能是缩写或有歧义，按它最常见的含义理解。
@@ -192,11 +198,15 @@ func buildKeywordNewsPrompt(keyword string, day string, candidates []keywordNews
 	}
 	b.WriteString(`
 输出字段：
-- summary：用一句中文（不超过 60 字）直接概括这个关键词的最新动态，传闻要写明是传闻；只写动态本身，不要提筛选过程或没收录什么；没有收录任何内容时为空字符串。
+- summary：用一句中文（不超过 80 字）概括这个关键词的最新动态，没有收录任何内容时为空字符串。
+  - 先写可靠来源的动态，传闻要写明是传闻。
+  - 枪媒、谣媒的内容（名单上的和你标了 caution 的都算）可以写，但放在后面，写成"枪媒称……""谣媒称……"，不写具体媒体名，不能当成事实写，也不要和可靠来源的消息并成一件事。例："小米 YU7 交付提速到每周一万台；枪媒称 YU7 刹车故障频发。"
+  - 当天只有这类内容时也照此写，例："只有枪媒称 YU7 刹车故障频发。"
+  - 只写动态本身，不要提筛选过程或没收录什么。
 - items：每条包含 ref（候选编号，只能从下面的候选里选）、title（中文标题，非中文原文要翻译）、source（媒体或平台名）、published（原文发布日期，YYYY-MM-DD；拿不准就填空字符串，不要因此丢弃）、kind、caution、summary（一句中文概要）。
 - 所有文字字段里不要附加链接、网址或引用标记。
 
-候选（编号 | 标题 | 来源 | 发布日期 | 来源权威等级，-1 表示未知 | 摘要）：
+候选（编号 | 标题 | 来源 | 名单 | 发布日期 | 来源权威等级，-1 表示未知 | 摘要）：
 `)
 	for i, candidate := range candidates {
 		summary := candidate.Summary
@@ -206,7 +216,7 @@ func buildKeywordNewsPrompt(keyword string, day string, candidates []keywordNews
 		if runes := []rune(summary); len(runes) > keywordNewsCandidateRunes {
 			summary = string(runes[:keywordNewsCandidateRunes])
 		}
-		fmt.Fprintf(&b, "[%d] %s | %s | %s | %d | %s\n", i, candidate.Title, candidate.SiteName, candidate.Published, candidate.Authority, summary)
+		fmt.Fprintf(&b, "[%d] %s | %s | %s | %s | %d | %s\n", i, candidate.Title, candidate.SiteName, candidate.Blocked, candidate.Published, candidate.Authority, summary)
 	}
 	return b.String()
 }
@@ -273,6 +283,10 @@ func buildKeywordNewsItems(selections []keywordNewsSelection, candidates []keywo
 			Kind:      selection.Kind,
 			Caution:   selection.Caution,
 		}
+		// 名单上的来源由页面按名单打实心标签，不再重复存模型的判断
+		if candidate.Blocked != "" {
+			item.Caution = ""
+		}
 		if strings.TrimSpace(item.Title) == "" {
 			item.Title = candidate.Title
 		}
@@ -321,7 +335,7 @@ func filterKeywordNews(items []KeywordNewsItem, day string, previous []KeywordNe
 	return result, dropped
 }
 
-func searchKeywordNews(ctx context.Context, newsAI keywordNewsAI, keyword string, day string, previous []KeywordNewsItem) KeywordNewsGroup {
+func searchKeywordNews(ctx context.Context, newsAI keywordNewsAI, keyword string, day string, previous []KeywordNewsItem, marks []MediaMark) KeywordNewsGroup {
 	group := KeywordNewsGroup{Keyword: keyword, News: []KeywordNewsItem{}}
 	results, err := newsAI.SearchWeb(ctx, backendshare.AIWebSearchRequest{
 		Query:    buildKeywordNewsQuery(keyword, day),
@@ -334,6 +348,7 @@ func searchKeywordNews(ctx context.Context, newsAI keywordNewsAI, keyword string
 		return group
 	}
 	candidates := selectKeywordCandidates(results, day, previous)
+	markKeywordCandidates(candidates, marks)
 	if len(candidates) == 0 {
 		keywordNewsInfo("keyword news %q: results=%d candidates=0", keyword, len(results))
 		return group
@@ -371,7 +386,7 @@ func searchKeywordNews(ctx context.Context, newsAI keywordNewsAI, keyword string
 }
 
 // searchAllKeywordNews 并发搜索所有关键词，结果顺序与 keywords 一致；单个失败只影响它自己。
-func searchAllKeywordNews(ctx context.Context, newsAI keywordNewsAI, keywords []string, day string, previous map[string][]KeywordNewsItem) []KeywordNewsGroup {
+func searchAllKeywordNews(ctx context.Context, newsAI keywordNewsAI, keywords []string, day string, previous map[string][]KeywordNewsItem, marks []MediaMark) []KeywordNewsGroup {
 	groups := make([]KeywordNewsGroup, len(keywords))
 	sem := make(chan struct{}, keywordNewsConcurrency)
 	var wg sync.WaitGroup
@@ -383,7 +398,7 @@ func searchAllKeywordNews(ctx context.Context, newsAI keywordNewsAI, keywords []
 			defer func() { <-sem }()
 			callCtx, cancel := context.WithTimeout(ctx, keywordNewsTimeout)
 			defer cancel()
-			groups[i] = searchKeywordNews(callCtx, newsAI, keyword, day, previous[keyword])
+			groups[i] = searchKeywordNews(callCtx, newsAI, keyword, day, previous[keyword], marks)
 		}(i, keyword)
 	}
 	wg.Wait()

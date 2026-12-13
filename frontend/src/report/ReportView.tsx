@@ -1,8 +1,9 @@
 import {ReactNode, useState} from "react";
-import {Tag} from "antd";
+import {Dropdown, MenuProps, Tag} from "antd";
 import {DownOutlined} from "@ant-design/icons";
 import type {DayReport, DigestItem, KeywordNewsGroup, KeywordNewsItem, RssItem} from "../common/newSendHttp";
 import {formatPublished, keywordNewsOf} from "./keywordNews";
+import {aiLabelOf, matchMediaMark, MEDIA_LABELS, removeMarksFor, suggestMatch, useMediaMarks} from "./mediaMarks";
 import {cleanRssText, ReportSources, resolveSourceRefs, rssField} from "./sources";
 
 // 一天日报的正文，从上到下：天气一行 → 概览 → 今日重点 → 关注 → 原始新闻（折叠）。
@@ -152,16 +153,66 @@ function KeywordRow({group}: { group: KeywordNewsGroup }) {
 const kindColors: Record<string, string> = {爆料: "magenta", 前瞻: "blue", 讨论: "default"};
 
 function KeywordNewsLine({item}: { item: KeywordNewsItem }) {
-    const meta = [item.source, formatPublished(item.published, true)].filter(Boolean).join(" · ");
+    const published = formatPublished(item.published, true);
     return <li>
         <div className="rp-news-title">
             {item.kind && kindColors[item.kind] && <Tag color={kindColors[item.kind]} bordered={false}>{item.kind}</Tag>}
-            {item.caution && <Tag color="orange" bordered={false}>{item.caution}</Tag>}
+            <MediaTag item={item}/>
             <a href={item.url} target="_blank" rel="noopener noreferrer">{item.title}</a>
         </div>
         {item.summary && <div className="rp-news-summary">{item.summary}</div>}
-        {meta && <div className="rp-news-meta">{meta}</div>}
+        {(item.source || published) && <div className="rp-news-meta">
+            <SourceName item={item}/>
+            {item.source && published && " · "}
+            {published}
+        </div>}
     </li>;
+}
+
+const mediaTagColors: Record<string, string> = {枪媒: "orange", 谣媒: "red"};
+
+// 名单上的来源是实心标签；只是 AI 判断的是空心虚线标签，文字一样
+function MediaTag({item}: { item: KeywordNewsItem }) {
+    const {marks} = useMediaMarks();
+    const manual = matchMediaMark(marks, item.url, item.source);
+    if (manual) {
+        return <Tag color={mediaTagColors[manual.label]} bordered={false}>{manual.label}</Tag>;
+    }
+    const ai = aiLabelOf(item.caution);
+    if (!ai) return null;
+    return <Tag color={mediaTagColors[ai] || "orange"} className="rp-tag-ai" title="AI 判断，不在名单上">{ai}</Tag>;
+}
+
+// 有 auto 权限时，点来源名弹出菜单，把它加进名单或移出名单
+function SourceName({item}: { item: KeywordNewsItem }) {
+    const {marks, canEdit, save} = useMediaMarks();
+    if (!item.source) return null;
+    if (!canEdit) return <span>{item.source}</span>;
+
+    const manual = matchMediaMark(marks, item.url, item.source);
+    const match = suggestMatch(item.url, item.source);
+    const items: MenuProps["items"] = manual
+        ? [
+            {key: "info", label: `已标为${manual.label}（按 ${manual.match}）`, disabled: true},
+            ...MEDIA_LABELS.filter(label => label !== manual.label).map(label => ({key: label, label: `改为${label}`})),
+            {key: "remove", label: "取消标注", danger: true},
+        ]
+        : MEDIA_LABELS.map(label => ({key: label, label: `标为${label}（按 ${match}）`}));
+
+    const onClick: MenuProps["onClick"] = ({key}) => {
+        if (key === "remove") {
+            save(removeMarksFor(marks, item.url, item.source), "已取消标注");
+            return;
+        }
+        // 改标签时把原来那条换掉，沿用原来的匹配方式
+        const target = manual ? manual.match : match;
+        const rest = marks.filter(mark => mark.match.toLowerCase() !== target.toLowerCase());
+        save([...rest, {match: target, label: key}], `已标为${key}`);
+    };
+
+    return <Dropdown menu={{items, onClick}} trigger={["click"]}>
+        <button type="button" className="rp-source-btn">{item.source}</button>
+    </Dropdown>;
 }
 
 // ---------- 原始新闻 ----------

@@ -455,7 +455,7 @@ func (d *Day) searchKeywordNewsForReport(keys []string, now time.Time) []Keyword
 		return groups
 	}
 	day := now.In(beijingLocation()).AddDate(0, 0, -1).Format("2006-01-02")
-	return searchAllKeywordNews(context.Background(), platformKeywordNewsAI{config: config}, keywords, day, d.previousKeywordNews(now))
+	return searchAllKeywordNews(context.Background(), platformKeywordNewsAI{config: config}, keywords, day, d.previousKeywordNews(now), GetMediaMarks())
 }
 
 // previousKeywordNews 读取前一天日报里每个关键词已经报道过的新闻，用于跨天去重。

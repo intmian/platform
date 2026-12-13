@@ -355,6 +355,30 @@
     font-size: 12px;
 }
 
+/* AI 判断的来源标签：空心虚线，和名单上的实心标签区分 */
+.rp-news-title .ant-tag.rp-tag-ai {
+    background: transparent;
+    border-style: dashed;
+    border-color: currentColor;
+}
+
+/* 可点的来源名：外观仍是普通灰字，加一条虚下划线提示能点 */
+.rp-source-btn {
+    padding: 0;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+    text-decoration: underline dashed;
+    text-decoration-color: var(--pf-text-4);
+    text-underline-offset: 3px;
+}
+
+.rp-source-btn:hover {
+    color: var(--pf-text-2);
+}
+
 .rp-muted-line {
     margin: 10px 0 0;
     color: var(--pf-text-3);

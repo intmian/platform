@@ -40,6 +40,10 @@ func (s *Service) HandleRpc(msg backendshare.Msg, valid backendshare.Valid) (int
 			if !valid.HasPermission(backendshare.PermissionAutoReport) {
 				return nil, errors.New("no permission")
 			}
+		case CmdSetMediaMarks:
+			if !valid.HasPermission(backendshare.PermissionAuto) {
+				return nil, errors.New("no permission")
+			}
 		default:
 			return nil, errors.New("no permission")
 		}
@@ -54,6 +58,8 @@ func (s *Service) HandleRpc(msg backendshare.Msg, valid backendshare.Valid) (int
 		return backendshare.HandleRpcTool("getReportList", msg, valid, s.OnGetReportList)
 	case CmdGenerateReport:
 		return backendshare.HandleRpcTool("generateReport", msg, valid, s.OnGenerateReport)
+	case CmdSetMediaMarks:
+		return backendshare.HandleRpcTool("setMediaMarks", msg, valid, s.OnSetMediaMarks)
 	}
 	return nil, nil
 }
@@ -129,6 +135,7 @@ func (s *Service) OnGetReport(valid backendshare.Valid, req GetReportReq) (ret G
 	}
 	ret.Suc = true
 	ret.Report = *rep
+	ret.MediaMarks = mods.GetMediaMarks()
 	return
 }
 
@@ -147,6 +154,7 @@ func (s *Service) OnGetSharedReport(valid backendshare.Valid, req GetSharedRepor
 	}
 	ret.Suc = true
 	ret.Report = *rep
+	ret.MediaMarks = mods.GetMediaMarks()
 	return
 }
 
@@ -158,6 +166,7 @@ func (s *Service) OnGetWholeReport(valid backendshare.Valid, req GetWholeReportR
 	}
 	ret.Suc = true
 	ret.Report = *rep
+	ret.MediaMarks = mods.GetMediaMarks()
 	return
 }
 
@@ -179,5 +188,15 @@ func (s *Service) OnGenerateReport(valid backendshare.Valid, req GenerateReportR
 		return
 	}
 	ret.Suc = true
+	return
+}
+
+func (s *Service) OnSetMediaMarks(valid backendshare.Valid, req SetMediaMarksReq) (ret SetMediaMarksRet, err error) {
+	marks, err := mods.SaveMediaMarks(req.Marks)
+	if err != nil {
+		return
+	}
+	ret.Suc = true
+	ret.Marks = marks
 	return
 }

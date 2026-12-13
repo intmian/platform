@@ -116,7 +116,7 @@ func TestSearchAllKeywordNews(t *testing.T) {
 	}
 	previous := map[string][]KeywordNewsItem{"gta6": {{Title: "GTA6 昨天的新闻", URL: "https://a.com/old"}}}
 
-	groups := searchAllKeywordNews(context.Background(), newsAI, []string{"gta6", "ps6", "fsd", "fail"}, day, previous)
+	groups := searchAllKeywordNews(context.Background(), newsAI, []string{"gta6", "ps6", "fsd", "fail"}, day, previous, nil)
 	if len(groups) != 4 || groups[0].Keyword != "gta6" || groups[3].Keyword != "fail" {
 		t.Fatalf("groups should keep keyword order: %+v", groups)
 	}

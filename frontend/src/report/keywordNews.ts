@@ -20,20 +20,6 @@ export function keywordNewsOf(report: {
     }));
 }
 
-// 旧日报没有模型给的来源提醒，沿用当时的固定名单
-const legacyPropagandaSources = ["风闻", "观察者网", "环球网", "环球时报"];
-const legacyPaidSources = ["汽车之家", "车家号"];
-
-function legacyCaution(source: string): string | undefined {
-    if (legacyPropagandaSources.some(name => source.includes(name))) {
-        return "谣媒";
-    }
-    if (legacyPaidSources.some(name => source.includes(name))) {
-        return "枪媒";
-    }
-    return undefined;
-}
-
 function legacyItem(item: RssItem) {
     const rawTitle = item.title ?? item.Title ?? "";
     // Google News 的标题是 "标题 - 媒体名"，拆出媒体名
@@ -42,7 +28,6 @@ function legacyItem(item: RssItem) {
     return {
         title: splitAt > 0 ? rawTitle.slice(0, splitAt) : rawTitle,
         source,
-        caution: legacyCaution(source),
         url: item.link ?? item.Link ?? "",
         published: item.pubDate ?? item.PubDate ?? "",
         summary: "",
