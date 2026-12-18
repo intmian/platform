@@ -1,9 +1,9 @@
 import {createContext, useContext, useEffect, useRef, useState} from 'react';
-import type {CSSProperties, PropsWithChildren} from 'react';
+import type {CSSProperties, PropsWithChildren, ReactNode} from 'react';
 import {Input} from 'antd';
 import {WhisperButton} from '../common/WhisperButton';
 
-const VoiceContext = createContext({
+export const VoiceContext = createContext({
     busy: false,
     setBusy: (_id: symbol, _busy: boolean) => {},
 });
@@ -30,6 +30,8 @@ interface Props {
     label: string;
     style?: CSSProperties;
     id?: string;
+    /** 放在语音按钮左边的其他按钮 */
+    extra?: ReactNode;
 }
 
 function appendText(current: string, text: string) {
@@ -42,7 +44,7 @@ export default function LibraryVoiceInput(props: Props) {
     return props.active ? <VoiceSession {...props}/> : null;
 }
 
-function VoiceSession({value = '', onChange, disabled, rows, placeholder, label, style, id}: Props) {
+function VoiceSession({value = '', onChange, disabled, rows, placeholder, label, style, id, extra}: Props) {
     const scope = useContext(VoiceContext);
     const owner = useRef(Symbol('voice-input'));
     const mounted = useRef(true);
@@ -63,7 +65,8 @@ function VoiceSession({value = '', onChange, disabled, rows, placeholder, label,
     // 固定预留底部空间，容纳展开的录音按钮，避免语音启停时文本框尺寸跳变。
     return <div style={{position: 'relative', ...style}}>
         <Input.TextArea {...inputProps} rows={rows} style={{paddingRight: 36, paddingBottom: 36}}/>
-        <div style={{position: 'absolute', right: 6, bottom: 6, zIndex: 2, lineHeight: 0}}>
+        <div style={{position: 'absolute', right: 6, bottom: 6, zIndex: 2, lineHeight: 0, display: 'flex', gap: 6}}>
+            {extra}
             <WhisperButton
                 size="small"
                 tooltip={`语音输入${label}`} disabled={disabled || (scope.busy && !busy)}

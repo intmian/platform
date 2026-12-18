@@ -115,6 +115,8 @@ import {
 } from '../common/aiGateway';
 import {LibraryNoteContext, useLibraryNotes} from './useLibraryNotes';
 import LibraryVoiceInput, {useLibraryVoiceBusy} from './LibraryVoiceInput';
+import LibraryNoteInput, {LibraryNoteBody, LibraryNoteImages} from './LibraryNote';
+import {readNote} from './libraryNoteImages';
 import {
     changeLibraryScoreDetail,
     createLibraryScoreDetail,
@@ -899,7 +901,11 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
             return;
         }
         const currentRound = localItem.extra.rounds[localItem.extra.currentRound];
-        if (!currentRound || currentRoundNoteLogs.length === 0) {
+        // 图片地址对 AI 没用，只发文字
+        const textNotes = currentRoundNoteLogs
+            .map((note) => ({...note, content: readNote(note.content).text}))
+            .filter((note) => note.content);
+        if (!currentRound || textNotes.length === 0) {
             message.warning('当前周目暂无可分析的备注');
             return;
         }
@@ -911,7 +917,7 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                 category: localItem.extra.category || '',
                 author: localItem.extra.author || '',
                 roundName: currentRound.name || '当前周目',
-                notes: currentRoundNoteLogs,
+                notes: textNotes,
             });
             if (!ret) {
                 message.error('AI 助手请求失败');
@@ -1670,7 +1676,7 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
     };
 
     const renderNoteItem = (note: LibraryNote) => {
-        const noteText = note.Content.trim();
+        const {text: noteText, urls: noteImages} = readNote(note.Content);
         return (
             <Timeline.Item key={`note-${note.ID}`} color="var(--pf-primary)">
                 <Flex justify="space-between" align="flex-start">
@@ -1685,12 +1691,12 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                                 }}
                                 onClick={() => {
                                     if (!noteText) return;
-                                    setLogNotePreviewText(noteText);
+                                    setLogNotePreviewText(note.Content);
                                     setShowLogNotePreview(true);
                                 }}
                                 title={noteText ? '点击查看完整备注' : undefined}
                             >
-                                {noteText || '-'}
+                                {noteText || (noteImages.length ? null : '-')}
                             </div>
                         </Space>
                     </div>
@@ -1712,6 +1718,7 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                         </Text>
                     </Space>
                 </Flex>
+                <LibraryNoteImages urls={noteImages}/>
             </Timeline.Item>
         );
     };
@@ -2326,11 +2333,9 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                     setNoteContent('');
                 }}
             >
-                <LibraryVoiceInput
+                <LibraryNoteInput
                     active={visible && showAddNote}
                     disabled={noteSaving}
-                    label="备注"
-                    rows={4}
                     placeholder="请输入备注内容..."
                     value={noteContent}
                     onChange={setNoteContent}
@@ -2531,11 +2536,9 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                         </div>
                     </Space>
                 ) : (
-                    <LibraryVoiceInput
+                    <LibraryNoteInput
                         active={visible && showEditLogContent}
                         disabled={noteSaving}
-                        label="备注"
-                        rows={4}
                         value={editingContentText}
                         onChange={setEditingContentText}
                         placeholder="请输入备注内容"
@@ -2570,9 +2573,7 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                 ]}
                 width={isMobile ? 'calc(100vw - 24px)' : 520}
             >
-                <Paragraph style={{marginBottom: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word'}}>
-                    {logNotePreviewText || '-'}
-                </Paragraph>
+                <LibraryNoteBody content={logNotePreviewText}/>
             </Modal>
 
             {/* 主按钮是“重新裁剪”，⌘回车不该触发它，只关掉（外壳的 ⌘回车规则） */}
@@ -2939,9 +2940,7 @@ function AddScoreModal({
                                 onClick={() => copyText(note.content)}
                             />
                         </Flex>
-                        <Paragraph style={{marginBottom: 0, whiteSpace: 'pre-wrap'}}>
-                            {note.content}
-                        </Paragraph>
+                        <LibraryNoteBody content={note.content}/>
                     </Space>
                 </Card>
             ))}

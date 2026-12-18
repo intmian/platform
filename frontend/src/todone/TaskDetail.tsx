@@ -133,12 +133,12 @@ export function TaskDetail(props: TaskDetailProps) {
     }
 
     return <Flex
-        // 如果手机端，输入回车后保存，如果pc端ctrl或cmd+enter保存
+        // ctrl或cmd+enter保存；单按回车不保存，手机上点右上角的保存按钮
         onKeyDown={(e) => {
             // 里面弹出的“移动任务”弹窗也会把按键冒泡到这里，那是弹窗自己的事（外壳统一处理 ⌘回车）
             if ((e.target as Element).closest(".ant-modal-wrap")) return;
             if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
-            if (isMobile || e.ctrlKey || e.metaKey) {
+            if (e.ctrlKey || e.metaKey) {
                 e.preventDefault();
                 sendSave();
             }
@@ -284,11 +284,11 @@ export function TaskDetail(props: TaskDetailProps) {
             />
         </Flex>
         <Editor key={task.ID} value={note} onChange={setNote}/>
-        <div>
+        {isMobile ? null : <div>
             <Typography.Text type={"secondary"}>
-                {isMobile ? "回车保存" : "Ctrl|Cmd+Enter保存"}
+                Ctrl|Cmd+Enter保存
             </Typography.Text>
-        </div>
+        </div>}
         {showMove ? <TaskMovePanel
             subGroupAddr={addr}
             movedTasks={[task.ID]}

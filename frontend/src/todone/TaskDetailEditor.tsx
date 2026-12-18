@@ -11,13 +11,15 @@ import MarkdownIt from "markdown-it";
 import MdEditor from "react-markdown-editor-lite";
 import 'react-markdown-editor-lite/lib/index.css';
 import {useIsMobile} from "../common/breakpoints";
+import {fileToMarkdown} from "../common/fileMarkdown";
 import {useImageUpload} from "../common/useImageUpload";
 import {sendGptRewrite} from "../common/newSendHttp";
 import {WhisperButton} from "../common/WhisperButton";
 import type {TextAreaRef} from "antd/es/input/TextArea";
 import "./TaskDetailEditor.css";
 
-const mdParser = new MarkdownIt();
+// breaks：备注里敲一次回车就显示成换行（Markdown 默认要空一行才换）
+const mdParser = new MarkdownIt({breaks: true});
 
 type EditorMode = "display" | "simple" | "markdown";
 
@@ -105,10 +107,7 @@ export function Editor(props: { value: string, onChange: (value: string) => void
     }, [mode, props]);
 
     const {uploading, selectLocalFile, uploadSingle} = useImageUpload((fileShow) => {
-        const markdown = fileShow.isImage
-            ? `![${fileShow.name}](${fileShow.publishUrl})`
-            : `[${fileShow.name}](${fileShow.publishUrl})`;
-        insertText(markdown);
+        insertText(fileToMarkdown(fileShow));
         message.success(`文件 ${fileShow.name} 已上传`).then();
     }, undefined, uploadOptions);
 
