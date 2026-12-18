@@ -11,13 +11,7 @@
   call <服务> <命令> ['<json>'|@文件|-]   调 /service/<服务>/<命令>，自动补 UserID
   post <路径> ['<json>'|@文件|-]          调任意 POST 接口，如 /misc/money/book/list
 
-  library groups                        列出 Library 分组
-  library list [-g 分组ID] [-s 状态] [-q 关键字] [--json]
-  library show <作品ID> [--notes]        作品完整数据（--notes 连私人备注一起）
-  library set <作品ID> 字段=值 ...       改 title/author/year/category/remark/favorite
-  library status <作品ID> <状态> [-c 原因]  记一条状态变更（等待/进行中/已完成/搁置/放弃/归档）
-  library add <标题> [-g 分组ID] [--author ..] [--year ..] [--category ..] [--remark ..] [--todo 原因]
-  library note <作品ID> <内容>           在当前周目加一条私人备注
+  library ...                           娱乐库，见 plat.py library -h 和技能文档
 
 线上数据写操作默认只预览，确认无误后加 --yes 才执行。执行过的写操作在本机留一份记录
 （~/.local/state/platform-cli/writes-YYYYMM.jsonl，含改前数据），不往数据库里写任何额外东西。
@@ -44,6 +38,10 @@ import urllib.request
 import uuid
 from pathlib import Path
 
+import library_cover as cover
+import library_model as model
+from library_model import CliError
+
 ROOT = Path(__file__).resolve().parents[4]
 CONFIG_PATH = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'platform-cli' / 'config.json'
 STATE_DIR = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local' / 'state')) / 'platform-cli'
@@ -53,10 +51,6 @@ UA = 'platform-cli/1'
 
 READ_CMD = re.compile(r'^(get|list|search|check)', re.I)
 READ_PATH = re.compile(r'/(list|get|get_all|search|check|compute|capability|models|usage)$')
-
-
-class CliError(Exception):
-    pass
 
 
 # ---------------- 配置 ----------------
@@ -244,146 +238,9 @@ def read_body(arg: str | None) -> dict:
 
 # ---------------- Library ----------------
 
-STATUS = {0: '等待', 1: '进行中', 2: '已完成', 3: '搁置', 4: '放弃', 5: '归档'}
-STATUS_ALIAS = {
-    'todo': 0, '等待': 0, '想看': 0, '想玩': 0,
-    'doing': 1, '进行中': 1, '在看': 1, '在玩': 1,
-    'done': 2, '已完成': 2, '完成': 2,
-    'wait': 3, '搁置': 3,
-    'give_up': 4, 'giveup': 4, '放弃': 4,
-    'archived': 5, '归档': 5,
-}
-LOG_CHANGE_STATUS, LOG_SCORE, LOG_NOTE, LOG_CUTOFF, LOG_ADD = 0, 1, 2, 3, 4
 LIBRARY_GROUP_TYPE = 1
 LIBRARY_SUBGROUP = '_library_items_'
 SET_FIELDS = {'title', 'author', 'year', 'category', 'remark', 'favorite'}
-
-
-def now_iso() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat(timespec='milliseconds').replace('+00:00', 'Z')
-
-
-def parse_time(s: str | None) -> float:
-    if not s:
-        return float('-inf')
-    try:
-        return dt.datetime.fromisoformat(s.replace('Z', '+00:00')).timestamp()
-    except ValueError:
-        return float('-inf')
-
-
-def parse_status(s: str) -> int:
-    if s.isdigit() and int(s) in STATUS:
-        return int(s)
-    v = STATUS_ALIAS.get(s.strip().lower())
-    if v is None:
-        raise CliError(f'不认识的状态 {s}，可选：{"/".join(STATUS.values())}')
-    return v
-
-
-def latest_log(extra: dict, pred) -> dict | None:
-    best, best_t = None, float('-inf')
-    for rnd in extra.get('rounds') or []:
-        for log in rnd.get('logs') or []:
-            if not pred(log):
-                continue
-            t = parse_time(log.get('time'))
-            if t != float('-inf') and t >= best_t:
-                best, best_t = log, t
-    return best
-
-
-def current_status(extra: dict) -> tuple[int | None, str]:
-    """当前状态从最新状态日志推导（与前端 getCurrentStatusSnapshot 一致），返回 (状态, 原因)。"""
-    log = latest_log(extra, lambda l: l.get('type') == LOG_CHANGE_STATUS)
-    if log and log.get('status') is not None:
-        return log['status'], (log.get('comment') or '').strip()
-    return extra.get('status'), ''
-
-
-def main_score(extra: dict) -> dict | None:
-    sid = extra.get('mainScoreID')
-    if sid:
-        for rnd in extra.get('rounds') or []:
-            for log in rnd.get('logs') or []:
-                if log.get('type') == LOG_SCORE and log.get('id') == sid:
-                    return log
-    return latest_log(extra, lambda l: l.get('type') == LOG_SCORE)
-
-
-def score_text(log: dict | None) -> str:
-    if not log or log.get('score') is None:
-        return ''
-    return f"{log['score']}{'+' if log.get('scorePlus') else ''}{'-' if log.get('scoreSub') else ''}"
-
-
-def status_text(extra: dict) -> str:
-    st, reason = current_status(extra)
-    if st is None:
-        return '无状态'
-    name = STATUS.get(st, str(st))
-    if st == 3 and not reason:
-        log = latest_log(extra, lambda l: l.get('type') == LOG_CHANGE_STATUS)
-        if log and dt.datetime.now(dt.timezone.utc).timestamp() - parse_time(log.get('time')) >= 30 * 86400:
-            name = '鸽了'
-    return f'{name}（{reason}）' if reason else name
-
-
-def parse_extra(note: str) -> dict:
-    try:
-        extra = json.loads(note) if note and note.strip() else None
-    except json.JSONDecodeError:
-        extra = None
-    if not isinstance(extra, dict):
-        raise CliError('这条任务的 Note 不是 Library 数据，拒绝按 Library 处理')
-    return extra
-
-
-def default_extra() -> dict:
-    now = now_iso()
-    return {
-        'pictureAddress': '', 'pictureAddressDetail': '', 'picturePreview': '', 'pictureAddressPreview': '',
-        'author': '', 'remark': '', 'category': '', 'isFavorite': False, 'currentRound': 0,
-        'rounds': [{'id': str(uuid.uuid4()), 'name': '首周目', 'logs': [{'type': LOG_ADD, 'time': now}], 'startTime': now}],
-        'createdAt': now, 'updatedAt': now,
-    }
-
-
-def sync_updated_at(extra: dict) -> None:
-    """updatedAt 跟随最新一条非备注、非时间线截止的日志（与前端 syncLibraryUpdatedAtFromLatestLog 一致）。"""
-    log = latest_log(extra, lambda l: l.get('type') not in (LOG_NOTE, LOG_CUTOFF))
-    if log:
-        extra['updatedAt'] = log['time']
-    elif extra.get('createdAt'):
-        extra['updatedAt'] = extra['createdAt']
-
-
-def add_status_log(extra: dict, status: int, comment: str | None) -> bool:
-    """追加状态日志，规则同前端 addStatusLog。返回 False 表示无变化。"""
-    cur, reason = current_status(extra)
-    reason_status = status in (0, 3)
-    comment = (comment or '').strip() if reason_status else comment
-    if status == cur:
-        if not reason_status:
-            return False
-        if status == 3:
-            w = latest_log(extra, lambda l: l.get('type') == LOG_CHANGE_STATUS and l.get('status') == 3)
-            reason = (w.get('comment') or '').strip() if w else ''
-        if reason == comment:
-            return False
-    now = now_iso()
-    rounds = extra.get('rounds') or []
-    idx = extra.get('currentRound') or 0
-    if not (0 <= idx < len(rounds)):
-        raise CliError('当前周目索引无效，请在网页上处理')
-    log = {'type': LOG_CHANGE_STATUS, 'time': now, 'status': status}
-    if comment:
-        log['comment'] = comment
-    rounds[idx].setdefault('logs', []).append(log)
-    if status == 2:
-        rounds[idx]['endTime'] = now
-    sync_updated_at(extra)
-    return True
 
 
 class Library:
@@ -448,143 +305,484 @@ class Library:
     def save(self, g: dict, task: dict) -> None:
         self.c.call('todone', 'changeTask', {'DirID': g['DirID'], 'GroupID': g['GroupID'], 'SubGroupID': g['SubGroupID'], 'Data': task})
 
+    def notes(self, g: dict, task_id: int) -> list[dict]:
+        return self.c.call('todone', 'getLibraryNotes', self.scope(g, task_id)).get('Notes') or []
+
+    def note(self, g: dict, task_id: int, note_id: str) -> dict:
+        hits = [n for n in self.notes(g, task_id) if len(note_id) >= 8 and n['ID'].startswith(note_id)]
+        if len(hits) != 1:
+            raise CliError(f'没有找到唯一的备注 {note_id!r}，用 library history <作品ID> --notes 查看')
+        return hits[0]
+
+    def put_score_comment(self, g: dict, task_id: int, round_id: str, score_id: str, comment: str | None) -> None:
+        """写评价正文。已有的只换正文，网页上打的多维度评分原样保留；没有就新建。可以放心重试。
+        comment=None 表示没提到评价：只保证这条记录存在（网页要靠它打开评分），不动已有正文。"""
+        key = {**self.scope(g, task_id), 'ScoreID': score_id}
+        r = self.c.call('todone', 'getLibraryScoreDetail', key, check=False)
+        if r.get('code') != 0:
+            # 后端不区分“没有”和“出错”：真有一条不同的在，下面新建会报冲突，不会覆盖。
+            self.c.call('todone', 'createLibraryScoreDetail', {**key, 'RoundID': round_id, 'ClientRequestID': score_id,
+                                                              'Detail': {'Mode': 'simple', 'Comment': comment or ''}})
+            return
+        old = r['data']['Detail']
+        if comment is not None and old['Comment'] != comment.strip():
+            detail = {k: old.get(k) for k in ('Mode', 'ObjScore', 'SubScore', 'InnovateScore')}
+            self.c.call('todone', 'changeLibraryScoreDetail', {**key, 'Revision': old['Revision'], 'Detail': {**detail, 'Comment': comment}})
+
 
 def summarize(task: dict) -> dict:
-    extra = parse_extra(task.get('Note', ''))
+    extra = model.parse_extra(task.get('Note', ''))
     return {
         'id': task['ID'], 'title': task['Title'], 'category': extra.get('category', ''),
-        'author': extra.get('author', ''), 'year': extra.get('year'), 'status': status_text(extra),
-        'score': score_text(main_score(extra)), 'favorite': bool(extra.get('isFavorite')),
+        'author': extra.get('author', ''), 'year': extra.get('year'), 'status': model.status_text(extra),
+        'score': model.score_text(model.main_score(extra)), 'favorite': bool(extra.get('isFavorite')),
         'rounds': len(extra.get('rounds') or []), 'updatedAt': extra.get('updatedAt', ''),
     }
 
 
-def cmd_library(args, c: Client) -> None:
-    lib = Library(c)
-    op = args.lib_op
-    if op == 'groups':
-        out(lib.groups())
-    elif op == 'list':
-        rows = []
-        for _, t in lib.items(args.group):
-            try:
-                s = summarize(t)
-            except CliError:
-                continue
-            if args.status:
-                want = '鸽了' if args.status == '鸽了' else STATUS[parse_status(args.status)]
-                if not s['status'].startswith(want):
-                    continue
-            if args.query:
-                hay = ' '.join(str(v) for v in (s['title'], s['author'], s['category'], parse_extra(t['Note']).get('remark', '')))
-                if args.query.lower() not in hay.lower():
-                    continue
-            rows.append(s)
-        rows.sort(key=lambda r: r['updatedAt'], reverse=True)
-        if args.json:
-            out(rows)
-            return
-        for r in rows:
-            extra = ' '.join(x for x in (r['category'], r['author'], str(r['year'] or ''), r['score'] and f"★{r['score']}", '♥' if r['favorite'] else '') if x)
-            print(f"{r['id']:>6}  {r['title']}  [{r['status']}]  {extra}")
-        print(f'共 {len(rows)} 项')
-    elif op == 'show':
-        g, t = lib.find(args.id)
-        res = {'group': g, 'task': {k: v for k, v in t.items() if k != 'Note'}, 'summary': summarize(t), 'extra': parse_extra(t['Note'])}
-        if args.notes:
-            res['notes'] = c.call('todone', 'getLibraryNotes', lib.scope(g, t['ID'])).get('Notes') or []
-        out(res)
-    elif op == 'set':
-        g, t = lib.find(args.id)
-        extra = parse_extra(t['Note'])
-        new_t, new_extra = copy.deepcopy(t), copy.deepcopy(extra)
-        changes = []
-        for kv in args.pairs:
-            if '=' not in kv:
-                raise CliError(f'参数要写成 字段=值：{kv}')
-            k, v = kv.split('=', 1)
-            k = k.strip()
-            if k not in SET_FIELDS:
-                raise CliError(f'不支持改 {k}，可改：{"/".join(sorted(SET_FIELDS))}；其他字段用 call todone changeTask')
-            if k == 'title':
-                old, new_t['Title'] = t['Title'], v.strip()
-                changes.append(f'标题：{old} → {new_t["Title"]}')
-            elif k == 'year':
-                old = extra.get('year')
-                if v.strip():
-                    new_extra['year'] = int(v)
-                else:
-                    new_extra.pop('year', None)
-                changes.append(f'年份：{old} → {new_extra.get("year")}')
-            elif k == 'favorite':
-                old = bool(extra.get('isFavorite'))
-                new_extra['isFavorite'] = v.strip().lower() in ('1', 'true', 'yes', 'y', '是')
-                changes.append(f'收藏：{old} → {new_extra["isFavorite"]}')
-            else:
-                old = extra.get(k, '')
-                new_extra[k] = v.strip()
-                changes.append(f'{k}：{old!r} → {new_extra[k]!r}')
-        if new_extra == extra and new_t['Title'] == t['Title']:
+def when(s: str | None) -> str | None:
+    return model.parse_when(s) if s else None
+
+
+class Edit:
+    """改一个已有作品：取出 → 在 extra 上改 → confirm() 预览改动 → save()。"""
+
+    def __init__(self, args, lib: Library):
+        self.args, self.lib, self.c = args, lib, lib.c
+        self.g, self.task = lib.find(args.id)
+        self.title = self.task['Title']
+        self.old = model.parse_extra(self.task['Note'])
+        self.extra = copy.deepcopy(self.old)
+
+    @property
+    def changed(self) -> bool:
+        return self.extra != self.old or self.title != self.task['Title']
+
+    def confirm(self, what: str, *more: str) -> bool:
+        """more 是作品数据以外的改动（评价正文、封面等）。返回 False 就是不用往下执行。"""
+        lines = model.diff_lines(self.task['Title'], self.old, self.title, self.extra) + [m for m in more if m]
+        if not lines:
             print('没有变化')
-            return
-        if not confirm_or_preview(args, c, f"修改《{t['Title']}》（{t['ID']}）", changes):
-            return
-        new_t['Note'] = json.dumps(new_extra, ensure_ascii=False, separators=(',', ':'))
-        lib.save(g, new_t)
-        record_write(c, 'library.set', {'task_id': t['ID'], 'changes': changes, 'before': t})
+            return False
+        return confirm_or_preview(self.args, self.c, f"《{self.task['Title']}》（{self.task['ID']}）{what}", lines)
+
+    def save(self, op: str) -> None:
+        if self.changed:
+            self.lib.save(self.g, {**self.task, 'Title': self.title, 'Note': model.dump_extra(self.extra)})
+            record_write(self.c, op, {'task_id': self.task['ID'], 'before': self.task})
+
+
+def save_score_comment(lib: Library, g: dict, task_id: int, extra: dict, score_id: str, comment: str | None) -> None:
+    """评价正文在另一张表，只能在作品保存之后单独写；这一步失败时说清楚怎么接着做。"""
+    i, _ = model.find_score(extra, score_id)
+    try:
+        lib.put_score_comment(g, task_id, extra['rounds'][i]['id'], score_id, comment)
+    except CliError as e:
+        raise CliError(f'作品和评分已保存，但评价正文没写进去：{e}\n'
+                       f'  不要重跑原命令，单独补这一步：library score set {task_id} {score_id} --comment "评价正文" --yes')
+    record_write(lib.c, 'library.score_comment', {'task_id': task_id, 'score_id': score_id, 'comment': comment})
+
+
+def apply_fields(extra: dict, fields: dict) -> None:
+    """作品资料字段；None 表示没提到，空串表示清空。"""
+    for k, v in fields.items():
+        if v is None:
+            continue
+        v = str(v).strip()
+        if k == 'year':
+            if v and not v.isdigit():
+                raise CliError(f'年份 {v!r} 不是数字')
+            extra.pop('year', None)
+            if v:
+                extra['year'] = int(v)
+        elif k == 'favorite':
+            extra['isFavorite'] = v.lower() in ('1', 'true', 'yes', 'y', '是')
+        else:
+            extra[k] = v
+
+
+def lib_list(args, lib: Library) -> None:
+    rows = []
+    for _, t in lib.items(args.group):
+        try:
+            s = summarize(t)
+        except CliError:
+            continue
+        if args.status:
+            want = '鸽了' if args.status == '鸽了' else model.STATUS[model.parse_status(args.status)]
+            if not s['status'].startswith(want):
+                continue
+        if args.query:
+            hay = ' '.join(str(v) for v in (s['title'], s['author'], s['category'], model.parse_extra(t['Note']).get('remark', '')))
+            if args.query.lower() not in hay.lower():
+                continue
+        rows.append(s)
+    rows.sort(key=lambda r: r['updatedAt'], reverse=True)
+    if args.json:
+        out(rows)
+        return
+    for r in rows:
+        extra = ' '.join(x for x in (r['category'], r['author'], str(r['year'] or ''), r['score'] and f"★{r['score']}", '♥' if r['favorite'] else '') if x)
+        print(f"{r['id']:>6}  {r['title']}  [{r['status']}]  {extra}")
+    print(f'共 {len(rows)} 项')
+
+
+def lib_show(args, lib: Library) -> None:
+    found = {t['ID']: (g, t) for g, t in lib.items() if t['ID'] in args.id}
+    missing = [str(i) for i in args.id if i not in found]
+    if missing:
+        raise CliError(f'Library 里没有 ID 为 {"、".join(missing)} 的作品')
+    rows = []
+    for i in args.id:
+        g, t = found[i]
+        res = {'group': g, 'task': {k: v for k, v in t.items() if k != 'Note'}, 'summary': summarize(t), 'extra': model.parse_extra(t['Note'])}
+        if args.notes:
+            res['notes'] = lib.notes(g, i)
+        rows.append(res)
+    out(rows[0] if len(rows) == 1 else rows)
+
+
+def lib_history(args, lib: Library) -> None:
+    g, t = lib.find(args.id)
+    print(f"《{t['Title']}》（{t['ID']}）")
+    print('\n'.join(model.history_lines(model.parse_extra(t['Note']), lib.notes(g, args.id) if args.notes else None)))
+
+
+def lib_set(args, lib: Library) -> None:
+    e = Edit(args, lib)
+    fields = {}
+    for kv in args.pairs:
+        k, eq, v = kv.partition('=')
+        if not eq:
+            raise CliError(f'参数要写成 字段=值：{kv}')
+        if k.strip() not in SET_FIELDS:
+            raise CliError(f'不支持改 {k}，可改：{"/".join(sorted(SET_FIELDS))}；其他用 round、score、cover、edit')
+        fields[k.strip()] = v
+    if 'title' in fields:
+        e.title = fields.pop('title').strip()
+        if not e.title:
+            raise CliError('标题不能为空')
+    apply_fields(e.extra, fields)
+    if e.confirm('改资料'):
+        e.save('library.set')
         print('已修改')
-    elif op == 'status':
-        g, t = lib.find(args.id)
-        extra = parse_extra(t['Note'])
-        new_extra = copy.deepcopy(extra)
-        st = parse_status(args.status)
-        if not add_status_log(new_extra, st, args.comment):
-            print(f'状态已经是 {status_text(extra)}，没有变化')
-            return
-        lines = [f'状态：{status_text(extra)} → {status_text(new_extra)}']
-        if st == 2:
-            lines.append('同时把当前周目标为结束')
-        if not confirm_or_preview(args, c, f"《{t['Title']}》（{t['ID']}）记一条状态变更", lines):
-            return
-        new_t = {**t, 'Note': json.dumps(new_extra, ensure_ascii=False, separators=(',', ':'))}
-        lib.save(g, new_t)
-        record_write(c, 'library.status', {'task_id': t['ID'], 'changes': lines, 'before': t})
+
+
+def lib_status(args, lib: Library) -> None:
+    e = Edit(args, lib)
+    idx = model.find_round(e.extra, args.round)
+    if not model.add_status_log(e.extra, model.parse_status(args.status), args.comment, when(args.at), idx):
+        print('那个时间的状态本来就是这个，没有变化')
+        return
+    model.check_round_times(e.extra['rounds'][idx])
+    if e.confirm('记一条状态'):
+        e.save('library.status')
         print('已记录')
-    elif op == 'add':
-        g = lib.group(args.group)
-        title = args.title.strip()
-        dup = [t for t in lib.tasks(g) if t['Title'].strip() == title]
-        extra = default_extra()
-        extra.update({'author': args.author or '', 'category': args.category or '', 'remark': args.remark or ''})
-        if args.year:
-            extra['year'] = args.year
-        if args.todo:
-            add_status_log(extra, 0, args.todo)
-        lines = [f'分组：{g["Title"]}（{g["GroupID"]}）', f'分类：{extra["category"] or "-"}  作者：{extra["author"] or "-"}  年份：{extra.get("year") or "-"}']
-        if args.todo:
-            lines.append(f'状态：等待（{args.todo}）')
-        if dup:
-            lines.append('注意：已有同名作品 ' + '、'.join(str(t['ID']) for t in dup))
-        if not confirm_or_preview(args, c, f'新增作品《{title}》', lines):
+
+
+def lib_record(args, lib: Library) -> None:
+    is_new = args.id is None
+    if is_new == (args.title is None):
+        raise CliError('新作品写标题，已有作品用 --id，二选一')
+    if args.comment is not None and not args.score:
+        raise CliError('评价要和评分一起给；补改已有评分的评价用 library score set')
+    if args.crop and not args.cover:
+        raise CliError('--crop 要和 --cover 一起给')
+    rec = {
+        'added': when(args.added), 'start': when(args.start), 'end': when(args.end), 'reason': args.reason,
+        'status': model.parse_status(args.status) if args.status else None, 'status_at': when(args.status_at),
+        'score': model.parse_score(args.score) if args.score else None, 'score_at': when(args.score_at), 'main': args.main,
+        'round_sel': args.round, 'new_round': args.new_round,
+    }
+    fields = {k: getattr(args, k) for k in ('author', 'year', 'category', 'remark')}
+    if args.favorite:
+        fields['favorite'] = '1'
+    pic = cover.prepare(*cover.load_source(args.cover), cover.parse_crop(args.crop)) if args.cover else None
+    more = [cover.describe(pic) if pic else '', f'评价：{args.comment}' if args.comment else '']
+
+    if is_new:
+        g, title = lib.group(args.group), args.title.strip()
+        if not title:
+            raise CliError('标题不能为空')
+        dup = [str(t['ID']) for t in lib.tasks(g) if t['Title'].strip().casefold() == title.casefold()]
+        if dup and not args.new:
+            raise CliError(f'已有同名作品（ID {"、".join(dup)}）。在它上面继续记用 --id，确实是另一部作品就加 --new')
+        extra = model.default_extra(rec.pop('added'))
+        apply_fields(extra, fields)
+        score_id = model.apply_record(extra, is_new=True, **rec)
+        lines = [f'分组：{g["Title"]}（{g["GroupID"]}）', *(ln for ln in model.describe(title, extra) if not ln.endswith('：-')), *(m for m in more if m)]
+        if not confirm_or_preview(args, lib.c, f'新增作品《{title}》', lines):
             return
+        if pic:
+            cover.bind(extra, lib.c, pic)
         req = {'DirID': g['DirID'], 'GroupID': g['GroupID'], 'SubGroupID': g['SubGroupID'], 'ParentTask': 0, 'Title': title,
-               'Note': json.dumps(extra, ensure_ascii=False, separators=(',', ':')), 'AfterID': 0, 'Started': False, 'TaskType': 0}
-        task = c.call('todone', 'createTask', req).get('Task') or {}
-        record_write(c, 'library.add', {'task_id': task.get('ID'), 'title': title})
-        print(f'已新增，ID {task.get("ID")}')
-    elif op == 'note':
-        g, t = lib.find(args.id)
-        extra = parse_extra(t['Note'])
-        rounds = extra.get('rounds') or []
-        rnd = rounds[extra.get('currentRound') or 0] if rounds else None
-        if not rnd or not rnd.get('id'):
-            raise CliError('当前周目没有稳定 ID（旧数据），请先在网页上打开这个作品让它补齐')
-        if not confirm_or_preview(args, c, f"给《{t['Title']}》（{t['ID']}）的「{rnd.get('name')}」加备注", [args.content]):
+               'Note': model.dump_extra(extra), 'AfterID': 0, 'Started': False, 'TaskType': 0}
+        task_id = (lib.c.call('todone', 'createTask', req).get('Task') or {}).get('ID')
+        record_write(lib.c, 'library.record', {'task_id': task_id, 'title': title, 'created': True})
+        if not task_id:
+            raise CliError('后端没返回作品 ID，用 library list -q 查一下有没有建成，再决定是否重试')
+    else:
+        if args.new or args.group is not None:
+            raise CliError('--new 和 -g 只用于新作品')
+        e = Edit(args, lib)
+        g, task_id, extra = e.g, args.id, e.extra
+        apply_fields(extra, fields)
+        score_id = model.apply_record(extra, is_new=False, **rec)
+        if not e.confirm('登记', *more):
             return
-        note = c.call('todone', 'createLibraryNote', {**lib.scope(g, t['ID']), 'RoundID': rnd['id'], 'EventTime': now_iso(),
-                                                      'Content': args.content, 'ClientRequestID': str(uuid.uuid4())}).get('Note')
-        record_write(c, 'library.note', {'task_id': t['ID'], 'note_id': (note or {}).get('ID')})
-        print('已添加')
+        if pic:
+            cover.bind(extra, lib.c, pic)
+        e.save('library.record')
+    if score_id:
+        save_score_comment(lib, g, task_id, extra, score_id, args.comment)
+    print(f'已登记，作品 ID {task_id}' + (f'，评分 ID {score_id}' if score_id else ''))
+
+
+def lib_score(args, lib: Library) -> None:
+    if args.score_op == 'list':
+        g, t = lib.find(args.id)
+        extra = model.parse_extra(t['Note'])
+        rows, main = [], model.main_score(extra)
+        for rnd in extra.get('rounds') or []:
+            for log in filter(model.is_score, rnd.get('logs') or []):
+                r = lib.c.call('todone', 'getLibraryScoreDetail', {**lib.scope(g, args.id), 'ScoreID': log.get('id')}, check=False)
+                rows.append({'id': log.get('id'), 'round': rnd.get('name'), 'time': log.get('time'), 'score': model.score_text(log),
+                             'main': log is main, 'detail': r['data']['Detail'] if r.get('code') == 0 else None})
+        out(rows)
+        return
+    e = Edit(args, lib)
+    if args.score_op == 'add':
+        score_id = model.add_score(e.extra, model.parse_score(args.score), when(args.at) or model.now_iso(),
+                                   model.find_round(e.extra, args.round), args.main)
+    else:
+        i, j = model.find_score(e.extra, args.score_id)
+        logs = e.extra['rounds'][i]['logs']
+        score_id = logs[j]['id']
+        if args.score_op == 'del':
+            del logs[j]
+            model.normalize_main_score(e.extra)
+        else:
+            if args.score:
+                logs[j].update(model.parse_score(args.score))
+            if args.at:
+                logs[j]['time'] = when(args.at)
+            if args.main:
+                e.extra['mainScoreID'] = score_id
+        model.sync_updated_at(e.extra)
+    what = {'add': '加评分', 'set': '改评分', 'del': '删评分'}[args.score_op]
+    comment = None if args.score_op == 'del' else args.comment
+    if not e.confirm(what, '' if comment is None else f'评价：{comment or "（清空）"}'):
+        return
+    e.save(f'library.score.{args.score_op}')
+    if args.score_op == 'add' or comment is not None:
+        save_score_comment(lib, e.g, args.id, e.extra, score_id, comment)
+    print(f'已{what}，评分 ID {score_id}')
+
+
+def lib_round(args, lib: Library) -> None:
+    e = Edit(args, lib)
+    more = ''
+    if args.round_op == 'add':
+        idx = model.start_round(e.extra, args.name, when(args.at) or model.now_iso(), switch=not args.keep_current)
+        what = '开新周目'
+        if args.end:
+            e.extra['rounds'][idx]['endTime'] = when(args.end)
+    else:
+        idx = model.find_round(e.extra, args.round)
+        rnd = e.extra['rounds'][idx]
+        if args.round_op == 'use':
+            e.extra['currentRound'], what = idx, '切换当前周目'
+        elif args.round_op == 'del':
+            count = sum(n['RoundID'] == rnd.get('id') for n in lib.notes(e.g, args.id))
+            more = f'连同这个周目的 {count} 条私人备注都会看不到' if count else ''
+            model.delete_round(e.extra, idx)
+            what = '删周目'
+        else:
+            what = '改周目'
+            if args.name is not None:
+                model.rename_round(rnd, args.name)
+            if args.start:
+                model.set_round_start(e.extra, idx, when(args.start))
+            if args.end is not None:
+                if args.end:
+                    rnd['endTime'] = when(args.end)
+                else:
+                    rnd.pop('endTime', None)
+    if args.round_op in ('add', 'set'):
+        model.check_round_times(e.extra['rounds'][idx])
+    if e.confirm(what, more):
+        e.save(f'library.round.{args.round_op}')
+        print(f'已{what}')
+
+
+def lib_note(args, lib: Library) -> None:
+    g, t = lib.find(args.id)
+    scope, title = lib.scope(g, args.id), f"《{t['Title']}》（{args.id}）"
+    if args.lib_op == 'note':
+        extra = model.parse_extra(t['Note'])
+        rnd, at = extra['rounds'][model.find_round(extra, args.round)], when(args.at) or model.now_iso()
+        if not confirm_or_preview(args, lib.c, f"{title}的「{rnd.get('name')}」加私人备注", [f'{model.local_text(at)}  {args.content}']):
+            return
+        cmd, before = 'createLibraryNote', None
+        req = {'RoundID': rnd['id'], 'EventTime': at, 'Content': args.content, 'ClientRequestID': str(uuid.uuid4())}
+    else:
+        before = lib.note(g, args.id, args.note_id)
+        req = {'NoteID': before['ID'], 'Revision': before['Revision']}
+        lines = [f"- {model.local_text(before['EventTime'])}  {before['Content']}"]
+        cmd, what = 'delLibraryNote', '删私人备注（删了不能在网页恢复）'
+        if args.lib_op == 'note-set':
+            if args.content is None and not args.at:
+                raise CliError('要改什么？用 --content 改内容，用 --at 改时间')
+            cmd, what = 'changeLibraryNote', '改私人备注'
+            req.update({'EventTime': when(args.at) or before['EventTime'],
+                        'Content': before['Content'] if args.content is None else args.content})
+            lines.append(f"+ {model.local_text(req['EventTime'])}  {req['Content']}")
+        if not confirm_or_preview(args, lib.c, f'{title}{what}', lines):
+            return
+    r = lib.c.call('todone', cmd, {**scope, **req}) or {}
+    note_id = (r.get('Note') or before or {}).get('ID')
+    record_write(lib.c, f'library.{args.lib_op}', {'task_id': args.id, 'note_id': note_id, 'before': before})
+    print(f'已完成，备注 ID {note_id}')
+
+
+def lib_cover(args, lib: Library) -> None:
+    if bool(args.source) == args.from_original:
+        raise CliError('给一张图片（文件或网址），或者用 --from-original 从现有原图重新生成，二选一')
+    e = Edit(args, lib)
+    source = args.source or e.old.get('pictureAddress')
+    if not source:
+        raise CliError('这个作品没有原图，请直接给一张图片')
+    pic = cover.prepare(*cover.load_source(source), cover.parse_crop(args.crop))
+    if not e.confirm('换封面' if args.source else '从原图重新生成封面', cover.describe(pic)):
+        return
+    cover.bind(e.extra, lib.c, pic, keep_original=args.from_original)
+    e.save('library.cover')
+    print('封面已更新\n  ' + '\n  '.join(e.extra[k] for k in ('pictureAddress', 'pictureAddressDetail', 'picturePreview')))
+
+
+def lib_edit(args, lib: Library) -> None:
+    if not args.body:
+        out(model.parse_extra(lib.find(args.id)[1]['Note']))
+        return
+    e = Edit(args, lib)
+    e.extra = model.check_edited(read_body(args.body), e.old)
+    if e.confirm('整份修改'):
+        e.save('library.edit')
+        print('已修改')
+
+
+LIB_COMMANDS = {
+    'groups': lambda args, lib: out(lib.groups()), 'list': lib_list, 'show': lib_show, 'history': lib_history,
+    'record': lib_record, 'set': lib_set, 'status': lib_status, 'score': lib_score, 'round': lib_round,
+    'note': lib_note, 'note-set': lib_note, 'note-del': lib_note, 'cover': lib_cover, 'edit': lib_edit,
+}
+
+
+def add_library_parser(lib, with_yes) -> None:
+    def cmd(parent, name, help_text, write=True):
+        sp = parent.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
+        return with_yes(sp) if write else sp
+
+    def item(parent, name, help_text, write=True):
+        sp = cmd(parent, name, help_text, write)
+        sp.add_argument('id', type=int, help='作品 ID')
+        return sp
+
+    at_help = '发生时间，不带时区按本机时区，默认现在'
+    round_help = '周目序号（从 1 起）、名称或 ID，默认当前周目'
+
+    cmd(lib, 'groups', '列出 Library 分组', write=False)
+    sp = cmd(lib, 'list', '列出作品；-q 搜标题、作者、分类、作品备注', write=False)
+    sp.add_argument('-g', '--group', type=int)
+    sp.add_argument('-s', '--status')
+    sp.add_argument('-q', '--query')
+    sp.add_argument('--json', action='store_true')
+    sp = cmd(lib, 'show', '作品完整数据（JSON），可一次查多个', write=False)
+    sp.add_argument('id', type=int, nargs='+')
+    sp.add_argument('--notes', action='store_true', help='带上私人备注')
+    sp = item(lib, 'history', '按周目看状态、评分历史', write=False)
+    sp.add_argument('--notes', action='store_true', help='带上私人备注')
+
+    sp = cmd(lib, 'record', '一次登记完：新作品写标题，已有作品用 --id')
+    sp.add_argument('title', nargs='?')
+    sp.add_argument('--id', type=int, help='在已有作品上继续记')
+    sp.add_argument('--new', action='store_true', help='有同名作品也照样新建')
+    sp.add_argument('-g', '--group', type=int, help='有多个 Library 分组时指定')
+    for name, text in (('category', '分类'), ('author', '作者'), ('year', '年份'), ('remark', '作品备注（公开资料，可写别名）')):
+        sp.add_argument(f'--{name}', help=text)
+    sp.add_argument('--favorite', action='store_true', help='收藏')
+    sp.add_argument('--cover', help='封面图片，本地文件或网址')
+    sp.add_argument('--crop', help='封面裁剪区域 左,上,宽,高，默认居中')
+    which = sp.add_mutually_exclusive_group()
+    which.add_argument('-r', '--round', help=round_help)
+    which.add_argument('--new-round', help='开一个新周目；新作品则是首个周目的名称')
+    sp.add_argument('--added', help='入库时间')
+    sp.add_argument('--start', help='周目开始时间，同时记一条“进行中”')
+    sp.add_argument('--end', help='周目结束时间，要同时给状态')
+    sp.add_argument('-s', '--status', help='/'.join(model.STATUS.values()))
+    sp.add_argument('--reason', help='状态原因')
+    sp.add_argument('--status-at', help='状态变更时间，默认同结束时间，再默认现在')
+    sp.add_argument('--score', help='1 到 5，可带 + 或 -')
+    sp.add_argument('--comment', help='正式评价')
+    sp.add_argument('--score-at', help='评分时间，默认同结束时间，再默认现在')
+    sp.add_argument('--main', action='store_true', help='设为主评分')
+
+    sp = item(lib, 'set', f'改资料：{"/".join(sorted(SET_FIELDS))}')
+    sp.add_argument('pairs', nargs='+', metavar='字段=值')
+    sp = item(lib, 'status', '记一条状态变更')
+    sp.add_argument('status', help='/'.join(model.STATUS.values()))
+    sp.add_argument('-c', '--comment', help='原因')
+    sp.add_argument('--at', help=at_help)
+    sp.add_argument('-r', '--round', help=round_help)
+
+    score = lib.add_parser('score', help='评分和正式评价').add_subparsers(dest='score_op', required=True)
+    item(score, 'list', '列出评分和评价（JSON）', write=False)
+    sp = item(score, 'add', '加评分')
+    sp.add_argument('score', help='1 到 5，可带 + 或 -')
+    sp.add_argument('-r', '--round', help=round_help)
+    edit = item(score, 'set', '改评分')
+    edit.add_argument('score_id', help='评分 ID，可只写前 8 位')
+    edit.add_argument('score', nargs='?', help='新分数，不改就不写')
+    for s in (sp, edit):
+        s.add_argument('--comment', help='正式评价')
+        s.add_argument('--at', help='评分时间')
+        s.add_argument('--main', action='store_true', help='设为主评分')
+    item(score, 'del', '删评分').add_argument('score_id')
+
+    rounds = lib.add_parser('round', help='周目管理，查看用 history').add_subparsers(dest='round_op', required=True)
+    sp = item(rounds, 'add', '开新周目并切过去')
+    sp.add_argument('name')
+    sp.add_argument('--at', '--start', dest='at', help='开始时间，默认现在')
+    sp.add_argument('--end', help='结束时间')
+    sp.add_argument('--keep-current', action='store_true', help='补录用：不切换当前周目，也不结束它')
+    sp = item(rounds, 'set', '改名称和时间')
+    sp.add_argument('round', help=round_help)
+    sp.add_argument('--name')
+    sp.add_argument('--start')
+    sp.add_argument('--end', help="结束时间，传空串 '' 清掉")
+    item(rounds, 'use', '切换当前周目').add_argument('round', help=round_help)
+    item(rounds, 'del', '删周目').add_argument('round', help=round_help)
+
+    sp = item(lib, 'note', '加私人备注')
+    sp.add_argument('content')
+    sp.add_argument('--at', help=at_help)
+    sp.add_argument('-r', '--round', help=round_help)
+    sp = item(lib, 'note-set', '改私人备注')
+    sp.add_argument('note_id', help='备注 ID，可只写前 8 位')
+    sp.add_argument('--content')
+    sp.add_argument('--at', help='备注时间')
+    item(lib, 'note-del', '删私人备注').add_argument('note_id')
+
+    sp = item(lib, 'cover', '换封面：一张原图自动生成三张')
+    sp.add_argument('source', nargs='?', help='本地文件或网址')
+    sp.add_argument('--crop', help='裁剪区域 左,上,宽,高（原图像素），默认居中')
+    sp.add_argument('--from-original', action='store_true', help='用现有原图重新裁剪')
+    sp = item(lib, 'edit', '整份编辑：不给文件就导出 JSON，给了就校验并提交')
+    sp.add_argument('body', nargs='?', metavar='@文件|-')
+
+
+def cmd_library(args, c: Client) -> None:
+    LIB_COMMANDS[args.lib_op](args, Library(c))
 
 
 # ---------------- 线上账号 ----------------
@@ -728,34 +926,7 @@ def build_parser() -> argparse.ArgumentParser:
     po.add_argument('path')
     po.add_argument('body', nargs='?')
 
-    lib = sub.add_parser('library').add_subparsers(dest='lib_op', required=True)
-    lib.add_parser('groups')
-    ls = lib.add_parser('list')
-    ls.add_argument('-g', '--group', type=int)
-    ls.add_argument('-s', '--status')
-    ls.add_argument('-q', '--query')
-    ls.add_argument('--json', action='store_true')
-    sh = lib.add_parser('show')
-    sh.add_argument('id', type=int)
-    sh.add_argument('--notes', action='store_true')
-    st = with_yes(lib.add_parser('set'))
-    st.add_argument('id', type=int)
-    st.add_argument('pairs', nargs='+')
-    ss = with_yes(lib.add_parser('status'))
-    ss.add_argument('id', type=int)
-    ss.add_argument('status')
-    ss.add_argument('-c', '--comment')
-    ad = with_yes(lib.add_parser('add'))
-    ad.add_argument('title')
-    ad.add_argument('-g', '--group', type=int)
-    ad.add_argument('--author')
-    ad.add_argument('--year', type=int)
-    ad.add_argument('--category')
-    ad.add_argument('--remark')
-    ad.add_argument('--todo', help='直接设为“等待”并写原因')
-    nt = with_yes(lib.add_parser('note'))
-    nt.add_argument('id', type=int)
-    nt.add_argument('content')
+    add_library_parser(sub.add_parser('library').add_subparsers(dest='lib_op', required=True), with_yes)
     return p
 
 

@@ -62,6 +62,7 @@
 - `updatedAt` 只在手动"刷新"或最新一条非备注、非时间线截止的记录变化时更新。
 - 封面上传三份：原图 `pictureAddress`、2:3 详情图 `pictureAddressDetail`、480 宽预览图 `picturePreview`。列表读取顺序是预览图优先，详情和分享读取顺序是详情图优先，缺了就逐级回退。
 - 打分时的 AI 助手（`library.reviewNotesDigest`）只读当前周目的备注，只输出优点、缺点、值得记录的点，不自动填任何字段。
+- `platform-ops` 技能的 CLI（`scripts/library_model.py`、`library_cover.py`）照着 `libraryUtil.ts` 和 `common/imageCrop.ts` 又实现了一份：改状态、周目、评分的规则，或封面比例、尺寸、质量时，两边一起改。
 
 ## 例行清单（`Routine*.tsx`、`routineRule.ts`）
 

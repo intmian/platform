@@ -34,7 +34,7 @@ class AccountTests(unittest.TestCase):
             if client.token not in users:
                 return {'code': 1, 'msg': 'invalid'}
             return {'code': 0, 'data': {'User': users[client.token]}}
-        return {'code': 0, 'data': {}}
+        return {'code': 0, 'data': {'Task': {'ID': 9}} if path.endswith('/createTask') else {}}
 
     def cli(self, *args, stdin='', code=0):
         output = io.StringIO()
@@ -154,7 +154,7 @@ class AccountTests(unittest.TestCase):
         self.login_pair()
         self.requests.clear()
         group = {'DirID': 1, 'GroupID': 2, 'SubGroupID': 3, 'Title': '测试'}
-        args = ['-a', 'admin', 'library', 'add', '测试作品']
+        args = ['-a', 'admin', 'library', 'record', '测试作品']
         with patch.object(plat.Library, 'groups', return_value=[group]):
             self.assertIn('[prod / admin]', self.cli(*args))
             self.assertFalse(self.state.exists())
@@ -165,7 +165,7 @@ class AccountTests(unittest.TestCase):
         for token, _, body in self.requests:
             self.assertEqual((token, body['UserID']), ('plt_two', 'admin'))
         log = json.loads(next(self.state.glob('*.jsonl')).read_text())
-        self.assertEqual((log['user'], log['op']), ('admin', 'library.add'))
+        self.assertEqual((log['user'], log['op']), ('admin', 'library.record'))
         self.assertEqual(plat.Client().user, 'main')
 
     def test_bad_config_is_not_overwritten(self):
