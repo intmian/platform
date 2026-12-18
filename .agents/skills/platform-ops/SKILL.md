@@ -11,16 +11,20 @@ description: 用 CLI 直接读写线上 Platform 的数据，比如整理 Librar
 python3 .agents/skills/platform-ops/scripts/plat.py whoami
 ```
 
-## 准备
+## 登录和切换账号
 
-- 令牌在网页桌面右上角头像 → API 令牌 里生成，列表里随时能看能复制。让用户自己在终端运行 `plat.py login`，把令牌粘贴进去（不回显），会保存到 `~/.config/platform-cli/config.json`。不要让用户把令牌贴进对话，也不要打印或读出配置文件内容。
+- 令牌在网页桌面右上角头像 → API 令牌 里生成。让用户自己在终端运行 `plat.py login`，把令牌粘贴进去（不回显），会保存到 `~/.config/platform-cli/config.json`。不要让用户把令牌贴进对话，也不要打印或读出配置文件内容。
+- 每个用户名保存一份令牌，重新登录同名账号只更新该账号。旧版账号或首次登录的账号是默认账号，之后登录不会切换，除非加 `login --default`。
+- 日常操作用主力账号。用户要求用 admin 时，在子命令前加 `-a admin`，不要为了单次操作更改默认账号。账号选择顺序为 `-a 用户名`、环境变量 `PLATFORM_TOKEN`、默认账号。用 `whoami` 确认实际身份，权限不足时不要自动换号。
+- 自定义地址用 `login --base 地址`，随账号保存。`PLATFORM_API` 会覆盖保存的地址。用 `PLATFORM_TOKEN` 时不继承默认账号的地址，访问自定义地址要一并设置 `PLATFORM_API`。
+- `logout` 只移除本机保存的令牌，不会吊销线上令牌或清除环境变量。退出默认账号后不会自动切换到其他账号，需用 `use` 指定或用 `-a` 临时选择。
 - `whoami` 报“身份无效”：令牌错了、过期了或者被吊销了，让用户重新生成并 `login`。
 - `--env local` 连本地后端（`platform-local` 技能里那个），用测试账号自动登录。新写法、拿不准的批量操作先在本地试。
 
 ## 规则
 
 - 读：直接做，不用问。
-- 写：所有写命令默认只预览、不执行。把预览内容用大白话告诉用户，等用户确认后，再加 `--yes` 原样运行一次。用户在请求里已经说清楚要改什么、改成什么的，也算确认过了。
+- 写：线上数据写命令默认只预览、不执行。核对预览里的环境和用户名，把预览内容用大白话告诉用户，等用户确认后，再用同一账号加 `--yes` 执行。多账号时预览和执行都用 `-a 用户名` 固定账号。用户在请求里已经说清楚要改什么、改成什么的，也算确认过了。
 - 批量写（一次超过 20 条）：先把完整清单给用户看。写成一个循环调用 `plat.py ... --yes` 的小脚本，或者 `from plat import Client, Library` 复用，每条都打印结果，出错就停下。
 - 删除，或者大批改写已有数据：照 `platform-data` 技能的要求，先备份再问。日常少量修改不用备份。
 - 执行过的写操作，CLI 会在本机记一份（`~/.local/state/platform-cli/writes-YYYYMM.jsonl`，含改前的整条数据）。需要改回去时从这里找原值，不在数据库里另存快照。
@@ -30,6 +34,15 @@ python3 .agents/skills/platform-ops/scripts/plat.py whoami
 
 ```bash
 plat() { python3 .agents/skills/platform-ops/scripts/plat.py "$@"; }   # zsh 不会拆分 $P，用函数
+plat accounts [--json]                       # 列出本机账号和默认账号，不联网
+plat login --default                         # 登录主力账号并设为默认
+plat -a admin login                          # 登录 admin，校验令牌确实属于 admin
+plat use 用户名                               # 更改默认账号
+plat whoami                                  # 联网查看当前身份和权限
+plat -a admin whoami                         # 仅这条命令用 admin，call/post/library 同样适用
+plat logout                                  # 退出默认账号
+plat logout 用户名 [用户名 ...]               # 退出指定的一个或多个账号
+plat logout --all                            # 退出本机所有账号
 plat library groups                          # Library 分组
 plat library list [-q 关键字] [-s 状态] [--json]   # 状态：等待/进行中/已完成/搁置/放弃/归档/鸽了
 plat library show <ID> [--notes]             # 完整数据（--notes 连私人备注）

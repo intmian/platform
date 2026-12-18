@@ -1,9 +1,12 @@
 #!/usr/bin/env python3
 """Platform 命令行：用 API 令牌调用线上（或本地）后端接口，能力不超过网页前端。
 
-用法：plat.py [--env prod|local] <命令> ...
+用法：plat.py [--env prod|local] [-a 用户名] <命令> ...
 
-  login [--stdin]                       保存线上令牌（网页桌面右上角头像 → API 令牌 生成），会先校验
+  login [--stdin] [--default]           校验并保存一个账号，首次登录自动设为默认，同名只更新令牌
+  accounts [--json]                     列出本机保存的账号，标明默认账号（不联网）
+  use <用户名>                           更改默认账号，临时使用请用 -a admin whoami 等
+  logout [用户名 ...] | logout --all     退出默认、指定或全部账号，只清本机令牌
   whoami                                当前身份和权限
   call <服务> <命令> ['<json>'|@文件|-]   调 /service/<服务>/<命令>，自动补 UserID
   post <路径> ['<json>'|@文件|-]          调任意 POST 接口，如 /misc/money/book/list
@@ -16,11 +19,12 @@
   library add <标题> [-g 分组ID] [--author ..] [--year ..] [--category ..] [--remark ..] [--todo 原因]
   library note <作品ID> <内容>           在当前周目加一条私人备注
 
-写操作默认只预览，确认无误后加 --yes 才执行；执行过的写操作在本机留一份记录
+线上数据写操作默认只预览，确认无误后加 --yes 才执行。执行过的写操作在本机留一份记录
 （~/.local/state/platform-cli/writes-YYYYMM.jsonl，含改前数据），不往数据库里写任何额外东西。
 通用 call/post 按命令名判断读写：get/list/search/check 开头（或路径以 /list、/get 等结尾）视为只读。
 
-配置：~/.config/platform-cli/config.json（600 权限）。环境变量 PLATFORM_TOKEN、PLATFORM_API 可覆盖线上配置。
+配置：~/.config/platform-cli/config.json（600 权限）。选用顺序：-a 用户名、PLATFORM_TOKEN、默认账号。
+PLATFORM_API 可覆盖线上地址。退出默认账号后不会自动选用其他账号。
 --env local 连本地后端（127.0.0.1:8080），用测试 admin 账号自动登录。
 """
 from __future__ import annotations
@@ -34,6 +38,7 @@ import json
 import os
 import re
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 import uuid
@@ -58,19 +63,59 @@ class CliError(Exception):
 
 def load_config() -> dict:
     try:
-        return json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
+        cfg = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
     except FileNotFoundError:
-        return {}
+        cfg = {}
+    except ValueError:
+        raise CliError(f'无法解析 {CONFIG_PATH}，请检查配置文件')
+
+    # 旧版只有 prod.user/token/base。读时兼容，下次管理账号时再落盘。
+    if not isinstance(cfg, dict) or not isinstance(cfg.get('prod', {}), dict):
+        raise CliError('账号配置格式错误')
+    prod = cfg.setdefault('prod', {})
+    if 'token' in prod or 'user' in prod:
+        user = prod.get('user')
+        if not isinstance(user, str) or not user or 'accounts' in prod:
+            raise CliError('旧版账号配置不完整或与多账号配置冲突')
+        prod = cfg['prod'] = {'default': user, 'accounts': {
+            user: {'token': prod.get('token'), 'base': prod.get('base', PROD_API)}
+        }}
+    accounts = prod.setdefault('accounts', {})
+    default = prod.setdefault('default', None)
+    if not isinstance(accounts, dict):
+        raise CliError('账号列表配置错误')
+    if default is not None and (not isinstance(default, str) or default not in accounts):
+        raise CliError('默认账号配置错误')
+    for name, entry in accounts.items():
+        if not name or not isinstance(entry, dict) or not all(
+            isinstance(entry.get(k), str) and entry[k] for k in ('base', 'token')
+        ):
+            raise CliError('账号配置缺少用户名、地址或令牌')
+    return cfg
 
 
 def save_config(cfg: dict) -> None:
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     os.chmod(CONFIG_PATH.parent, 0o700)
-    tmp = CONFIG_PATH.with_suffix('.tmp')
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, 'w', encoding='utf-8') as f:
-        json.dump(cfg, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, CONFIG_PATH)
+    fd, tmp = tempfile.mkstemp(dir=CONFIG_PATH.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as f:
+            json.dump(cfg, f, ensure_ascii=False, indent=2)
+        os.replace(tmp, CONFIG_PATH)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def select_account(prod: dict, name: str | None) -> str:
+    if name is None:
+        name = prod['default']
+    if name is None:
+        if not prod['accounts']:
+            raise CliError('还没有保存账号，请先运行 plat.py login')
+        raise CliError('没有默认账号，请用 plat.py use 用户名 设置或用 -a 用户名 临时指定')
+    if name not in prod['accounts']:
+        raise CliError(f'本机未登录账号 {name}，用 plat.py accounts 查看')
+    return name
 
 
 def local_password() -> str:
@@ -88,24 +133,35 @@ def local_password() -> str:
 class Client:
     """env=prod 用令牌；env=local 用测试 admin 账号登录拿 cookie。"""
 
-    def __init__(self, env: str = 'prod', token: str | None = None, base: str | None = None):
+    def __init__(self, env: str = 'prod', token: str | None = None, base: str | None = None,
+                 *, account: str | None = None):
         self.env = env
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         self.token = None
         self._user: str | None = None
         if env == 'local':
+            if account is not None:
+                raise CliError('本地测试环境不使用线上账号，请去掉 -a')
             self.base = (base or os.environ.get('PLATFORM_LOCAL_API') or LOCAL_API).rstrip('/')
             self._user = os.environ.get('PLATFORM_USER', 'admin')
             r = self.post('/login', {'username': self._user, 'password': local_password()})
             if r.get('code') != 0:
                 raise CliError(f'本地登录失败：{r}')
         else:
-            cfg = load_config().get('prod', {})
-            self.base = (base or os.environ.get('PLATFORM_API') or cfg.get('base') or PROD_API).rstrip('/')
-            self.token = token or os.environ.get('PLATFORM_TOKEN') or cfg.get('token')
+            if account is not None and token is not None:
+                raise CliError('不能同时指定账号和令牌')
+            # 单独传入的令牌不应随默认账号的切换被发到另一个账号的自定义地址。
+            self.token = token
+            if account is None and token is None:
+                self.token = os.environ.get('PLATFORM_TOKEN')
+            saved_base = PROD_API
             if not self.token:
-                raise CliError('还没有线上令牌：在网页桌面右上角头像 → API 令牌 生成一个，然后运行 plat.py login')
-            self._user = cfg.get('user') if not (token or os.environ.get('PLATFORM_TOKEN')) else None
+                prod = load_config()['prod']
+                self._user = select_account(prod, account)
+                entry = prod['accounts'][self._user]
+                self.token = entry['token']
+                saved_base = entry['base']
+            self.base = (base or os.environ.get('PLATFORM_API') or saved_base).rstrip('/')
 
     def post(self, path: str, body=None) -> dict:
         headers = {'Content-Type': 'application/json', 'User-Agent': UA}
@@ -128,7 +184,12 @@ class Client:
         r = self.post('/check')
         if r.get('code') != 0:
             raise CliError(f'身份无效（令牌错误、过期或已吊销）：{r.get("msg")}')
-        return r['data']
+        info = r.get('data')
+        if not isinstance(info, dict) or not isinstance(info.get('User'), str) or not info['User']:
+            raise CliError('身份校验未返回用户名')
+        if self._user is not None and self._user != info['User']:
+            raise CliError('令牌身份和选定账号不一致，请重新登录')
+        return info
 
     @property
     def user(self) -> str:
@@ -147,18 +208,18 @@ class Client:
 
 # ---------------- 写操作：预览、确认、本机记录 ----------------
 
-def record_write(env: str, op: str, detail: dict) -> None:
+def record_write(c: Client, op: str, detail: dict) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(STATE_DIR, 0o700)
     path = STATE_DIR / f'writes-{dt.datetime.now():%Y%m}.jsonl'
-    line = json.dumps({'time': dt.datetime.now().isoformat(timespec='seconds'), 'env': env, 'op': op, **detail}, ensure_ascii=False)
+    line = json.dumps({'time': dt.datetime.now().isoformat(timespec='seconds'), 'env': c.env, 'user': c.user, 'op': op, **detail}, ensure_ascii=False)
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
     with os.fdopen(fd, 'a', encoding='utf-8') as f:
         f.write(line + '\n')
 
 
-def confirm_or_preview(args, title: str, lines: list[str]) -> bool:
-    print(f'[{args.env}] {title}')
+def confirm_or_preview(args, c: Client, title: str, lines: list[str]) -> bool:
+    print(f'[{c.env} / {c.user}] {title}')
     for ln in lines:
         print('  ' + ln)
     if not args.yes:
@@ -466,11 +527,11 @@ def cmd_library(args, c: Client) -> None:
         if new_extra == extra and new_t['Title'] == t['Title']:
             print('没有变化')
             return
-        if not confirm_or_preview(args, f"修改《{t['Title']}》（{t['ID']}）", changes):
+        if not confirm_or_preview(args, c, f"修改《{t['Title']}》（{t['ID']}）", changes):
             return
         new_t['Note'] = json.dumps(new_extra, ensure_ascii=False, separators=(',', ':'))
         lib.save(g, new_t)
-        record_write(args.env, 'library.set', {'task_id': t['ID'], 'changes': changes, 'before': t})
+        record_write(c, 'library.set', {'task_id': t['ID'], 'changes': changes, 'before': t})
         print('已修改')
     elif op == 'status':
         g, t = lib.find(args.id)
@@ -483,11 +544,11 @@ def cmd_library(args, c: Client) -> None:
         lines = [f'状态：{status_text(extra)} → {status_text(new_extra)}']
         if st == 2:
             lines.append('同时把当前周目标为结束')
-        if not confirm_or_preview(args, f"《{t['Title']}》（{t['ID']}）记一条状态变更", lines):
+        if not confirm_or_preview(args, c, f"《{t['Title']}》（{t['ID']}）记一条状态变更", lines):
             return
         new_t = {**t, 'Note': json.dumps(new_extra, ensure_ascii=False, separators=(',', ':'))}
         lib.save(g, new_t)
-        record_write(args.env, 'library.status', {'task_id': t['ID'], 'changes': lines, 'before': t})
+        record_write(c, 'library.status', {'task_id': t['ID'], 'changes': lines, 'before': t})
         print('已记录')
     elif op == 'add':
         g = lib.group(args.group)
@@ -504,12 +565,12 @@ def cmd_library(args, c: Client) -> None:
             lines.append(f'状态：等待（{args.todo}）')
         if dup:
             lines.append('注意：已有同名作品 ' + '、'.join(str(t['ID']) for t in dup))
-        if not confirm_or_preview(args, f'新增作品《{title}》', lines):
+        if not confirm_or_preview(args, c, f'新增作品《{title}》', lines):
             return
         req = {'DirID': g['DirID'], 'GroupID': g['GroupID'], 'SubGroupID': g['SubGroupID'], 'ParentTask': 0, 'Title': title,
                'Note': json.dumps(extra, ensure_ascii=False, separators=(',', ':')), 'AfterID': 0, 'Started': False, 'TaskType': 0}
         task = c.call('todone', 'createTask', req).get('Task') or {}
-        record_write(args.env, 'library.add', {'task_id': task.get('ID'), 'title': title})
+        record_write(c, 'library.add', {'task_id': task.get('ID'), 'title': title})
         print(f'已新增，ID {task.get("ID")}')
     elif op == 'note':
         g, t = lib.find(args.id)
@@ -518,28 +579,98 @@ def cmd_library(args, c: Client) -> None:
         rnd = rounds[extra.get('currentRound') or 0] if rounds else None
         if not rnd or not rnd.get('id'):
             raise CliError('当前周目没有稳定 ID（旧数据），请先在网页上打开这个作品让它补齐')
-        if not confirm_or_preview(args, f"给《{t['Title']}》（{t['ID']}）的「{rnd.get('name')}」加备注", [args.content]):
+        if not confirm_or_preview(args, c, f"给《{t['Title']}》（{t['ID']}）的「{rnd.get('name')}」加备注", [args.content]):
             return
         note = c.call('todone', 'createLibraryNote', {**lib.scope(g, t['ID']), 'RoundID': rnd['id'], 'EventTime': now_iso(),
                                                       'Content': args.content, 'ClientRequestID': str(uuid.uuid4())}).get('Note')
-        record_write(args.env, 'library.note', {'task_id': t['ID'], 'note_id': (note or {}).get('ID')})
+        record_write(c, 'library.note', {'task_id': t['ID'], 'note_id': (note or {}).get('ID')})
         print('已添加')
 
 
-# ---------------- 通用命令 ----------------
+# ---------------- 线上账号 ----------------
+
+def show_default(prod: dict) -> None:
+    if prod['default'] is not None:
+        print(f"默认账号：{prod['default']}")
+    elif prod['accounts']:
+        print('当前没有默认账号，请用 plat.py use 用户名 设置')
+    else:
+        print('本机没有保存账号')
+    if os.environ.get('PLATFORM_TOKEN'):
+        print('注意：当前设置了 PLATFORM_TOKEN，未指定 -a 时仍使用环境变量中的令牌')
+
 
 def cmd_login(args) -> None:
-    if args.env != 'prod':
-        raise CliError('本地环境不需要令牌，直接用 --env local')
     raw = sys.stdin.readline().strip() if args.stdin else getpass.getpass('粘贴令牌（不回显）：').strip()
     if not raw.startswith('plt_'):
         raise CliError('令牌应以 plt_ 开头')
     c = Client('prod', token=raw, base=args.base)
     info = c.check()
+    user = info['User']
+    if args.account is not None and user != args.account:
+        raise CliError(f'令牌属于 {user}，与指定账号 {args.account} 不符，未保存')
     cfg = load_config()
-    cfg['prod'] = {'base': c.base, 'token': raw, 'user': info['User']}
+    prod = cfg['prod']
+    accounts = prod['accounts']
+    if not accounts or args.default:
+        prod['default'] = user
+    action = '已更新' if user in accounts else '已登录'
+    accounts[user] = {'base': c.base, 'token': raw}
     save_config(cfg)
-    print(f'已保存到 {CONFIG_PATH}（用户 {info["User"]}，权限 {", ".join(info.get("Permission") or []) or "无"}）')
+    print(f'{action} {user}（权限：{", ".join(info.get("Permission") or []) or "无"}）')
+    show_default(prod)
+
+
+def cmd_accounts(args) -> None:
+    if args.env != 'prod':
+        raise CliError('账号管理只适用于线上环境，本地测试账号自动登录')
+    if args.op == 'login':
+        cmd_login(args)
+        return
+    if args.account is not None and args.op != 'logout':
+        raise CliError('此命令不使用 -a，请直接运行 plat.py accounts 或 plat.py use 用户名')
+    cfg = load_config()
+    prod = cfg['prod']
+    accounts = prod['accounts']
+    if args.op == 'accounts':
+        if args.json:
+            out({'default': prod['default'], 'accounts': [
+                {'user': name, 'base': entry['base']} for name, entry in accounts.items()
+            ], 'env_token': bool(os.environ.get('PLATFORM_TOKEN'))})
+            return
+        for name, entry in accounts.items():
+            marker = '*' if name == prod['default'] else ' '
+            print(f"{marker} {name}  {entry['base']}")
+        show_default(prod)
+        return
+    if args.op == 'use':
+        prod['default'] = select_account(prod, args.name)
+        save_config(cfg)
+    elif args.op == 'logout':
+        if sum([args.all, bool(args.names), args.account is not None]) > 1:
+            raise CliError('请只用一种方式指定退出账号：用户名列表、-a 或 --all')
+        if args.all:
+            names = list(accounts)
+        elif args.names:
+            names = list(dict.fromkeys(args.names))
+        else:
+            if args.account is None and os.environ.get('PLATFORM_TOKEN'):
+                raise CliError('当前使用 PLATFORM_TOKEN，请取消该环境变量或明确指定要退出的本机账号')
+            names = [select_account(prod, args.account)]
+        # 先检查全部名字，避免其中一个拼错却退出了其余账号。
+        for name in names:
+            select_account(prod, name)
+        for name in names:
+            del accounts[name]
+        if prod['default'] in names:
+            prod['default'] = None
+        if names:
+            save_config(cfg)
+            print(f'本机已退出 {"、".join(names)}，线上令牌仍有效')
+    show_default(prod)
+
+
+# ---------------- 通用命令 ----------------
 
 
 def is_read(service_cmd: str | None, path: str) -> bool:
@@ -556,25 +687,33 @@ def cmd_generic(args, c: Client) -> None:
         path, read = args.path if args.path.startswith('/') else '/' + args.path, is_read(None, args.path)
     if not read:
         preview = json.dumps(body, ensure_ascii=False)
-        if not confirm_or_preview(args, f'写操作 {path}', [preview if len(preview) < 2000 else preview[:2000] + ' …']):
+        if not confirm_or_preview(args, c, f'写操作 {path}', [preview if len(preview) < 2000 else preview[:2000] + ' …']):
             return
     if args.op == 'call':
         r = c.call(args.service, args.cmd, body, check=False)
     else:
         r = c.post(path, body)
     if not read:
-        record_write(args.env, path, {'request': body, 'code': r.get('code')})
+        record_write(c, path, {'request': body, 'code': r.get('code')})
     out(r)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog='plat.py', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(prog='plat.py', description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter,
+                                allow_abbrev=False)
     p.add_argument('--env', choices=['prod', 'local'], default='prod')
+    p.add_argument('-a', '--account', help='仅本次使用的线上用户名，放在子命令前')
     sub = p.add_subparsers(dest='op', required=True)
 
     lg = sub.add_parser('login')
     lg.add_argument('--stdin', action='store_true', help='从标准输入读令牌')
     lg.add_argument('--base', help=f'线上 API 地址，默认 {PROD_API}')
+    lg.add_argument('--default', action='store_true', help='登录成功后设为默认账号')
+    sub.add_parser('accounts').add_argument('--json', action='store_true', help='输出 JSON')
+    sub.add_parser('use').add_argument('name', help='新的默认用户名')
+    logout = sub.add_parser('logout', allow_abbrev=False, description='只移除本机保存的令牌，不吊销线上令牌')
+    logout.add_argument('names', nargs='*', help='一个或多个用户名，省略时退出默认账号')
+    logout.add_argument('--all', action='store_true', help='退出本机所有账号')
     sub.add_parser('whoami')
 
     def with_yes(sp):
@@ -623,10 +762,10 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
     try:
-        if args.op == 'login':
-            cmd_login(args)
+        if args.op in ('login', 'accounts', 'use', 'logout'):
+            cmd_accounts(args)
             return 0
-        c = Client(args.env)
+        c = Client(args.env, account=args.account)
         if args.op == 'whoami':
             info = c.check()
             out({'env': args.env, 'base': c.base, **info})
@@ -635,7 +774,7 @@ def main(argv: list[str]) -> int:
         elif args.op == 'library':
             cmd_library(args, c)
         return 0
-    except CliError as e:
+    except (CliError, OSError) as e:
         print(f'错误：{e}', file=sys.stderr)
         return 1
 
