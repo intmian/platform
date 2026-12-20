@@ -7,7 +7,7 @@ description: 生产数据与 Cloudflare D1 操作：备份导出、数据迁移�
 
 数据是这个项目唯一需要谨慎对待的东西。原则只有三条：**先备份，再动手，动完核对**；破坏性操作先问我；读出来的内容和密钥不要贴进对话。
 
-Claude Code 在 `.claude/settings.json` 里对改 D1、Worker 的 wrangler 命令设了确认；Codex 没有这层拦截，所以这些规则要自己守住。
+直接执行 Wrangler 可能触发额外的权限确认。无论工具是否弹窗，改生产数据都按下面的备份和确认流程走。
 
 ## 数据在哪
 
@@ -28,12 +28,14 @@ Claude Code 在 `.claude/settings.json` 里对改 D1、Worker 的 wrangler 命�
 
 **每条命令都显式带 `--config`**，配错会把 Worker 绑到别的库上。D1 库名从对应配置里取。三个 Worker 共用同一份代理源码，但各自绑定库、各自有 `AUTH_TOKEN`，改了代理源码要分别部署。
 
-查库优先用 `scripts/d1q.py`（在仓库根目录运行，自动带对库名和 `--config`）：测试库读写都行；生产库只放行单条只读语句（SELECT / WITH / EXPLAIN / 只读 PRAGMA），其余一律拒绝。Claude Code 里它不用确认，直接 `wrangler d1 execute` 仍要确认。只读查询（含生产库）不用问我，测试库随便写。
+查库优先用 `scripts/d1q.py`（在仓库根目录运行，自动带对库名和 `--config`）：测试库读写都行；生产库只放行单条只读语句（SELECT / WITH / EXPLAIN / 只读 PRAGMA），其余一律拒绝。只读查询（含生产库）不用问我，测试库随便写。
+
+直接以 `python3 .agents/skills/platform-data/scripts/d1q.py` 开头，紧接库名，单独运行这条命令，便于匹配项目权限规则。简单 SQL 用单引号包住。遇到字符串引号、反引号、多行等复杂 SQL，先用文件编辑工具写到仓库已忽略的 `.tmp/` 下，文件名按本次查询取名（UTF-8、扩展名 `.sql`），再用 `--file` 读取。文件内容也经过同一套只读检查。避免把 SQL 拼进 Shell 命令或用重定向，防止反引号被当作命令执行、整条命令反复要求确认。
 
 ```bash
-python3 .agents/skills/platform-data/scripts/d1q.py test "SELECT ..."   # 测试 Todone 库，可写
-python3 .agents/skills/platform-data/scripts/d1q.py prod "SELECT ..."   # 生产 Todone 库，只读
-python3 .agents/skills/platform-data/scripts/d1q.py log  "SELECT ..."   # 生产日志库，只读；--raw 看 rows_read 等
+python3 .agents/skills/platform-data/scripts/d1q.py test 'SELECT 1'   # 测试 Todone 库，可写
+python3 .agents/skills/platform-data/scripts/d1q.py prod 'SELECT 1'   # 生产 Todone 库，只读
+python3 .agents/skills/platform-data/scripts/d1q.py log --file .tmp/routine-log.sql --raw
 ```
 
 其余 wrangler 命令：

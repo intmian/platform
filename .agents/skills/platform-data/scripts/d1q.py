@@ -5,6 +5,7 @@
   python3 .agents/skills/platform-data/scripts/d1q.py test  "SELECT ..."   # 测试库（Todone 测试 Worker 绑的库），读写都行
   python3 .agents/skills/platform-data/scripts/d1q.py prod  "SELECT ..."   # 生产 Todone 库，只读
   python3 .agents/skills/platform-data/scripts/d1q.py log   "SELECT ..."   # 生产日志库，只读
+  复杂 SQL 可以用 --file .tmp/query.sql 替代 SQL 参数，只接受仓库 .tmp/ 下的 UTF-8 .sql 文件。
   加 --raw 输出 wrangler 的原始 JSON（含 rows_read 等 meta），默认每行一条结果。
 
 库名和 --config 由脚本按目标自动带上，不会配错库。生产库的只读判断宁可误拒：
@@ -16,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 PROXY_DIR = os.environ.get("D1_PROXY_DIR") or os.path.join(os.path.dirname(REPO), "gorm-d1-adapter", "workers", "d1-proxy")
@@ -103,10 +105,25 @@ def db_name(config_path: str) -> str:
 def main(argv):
     raw = "--raw" in argv
     args = [a for a in argv if a != "--raw"]
-    if len(args) != 2 or args[0] not in TARGETS:
+    if len(args) == 2 and args[0] in TARGETS and args[1] != "--file":
+        target, sql = args
+    elif len(args) == 3 and args[0] in TARGETS and args[1] == "--file":
+        target = args[0]
+        try:
+            path = Path(args[2]).resolve()
+            if not path.is_relative_to(Path(REPO) / ".tmp") or path.suffix != ".sql" or not path.is_file():
+                print("只接受仓库 .tmp/ 下已存在的 .sql 文件", file=sys.stderr)
+                return 2
+            sql = path.read_text(encoding="utf-8-sig")
+        except (OSError, RuntimeError, ValueError) as e:
+            print(f"读取 SQL 文件失败：{e}", file=sys.stderr)
+            return 2
+    else:
         print(__doc__)
         return 2
-    target, sql = args
+    if not sql.strip() or "\x00" in sql:
+        print("SQL 为空或含有空字符", file=sys.stderr)
+        return 2
     config, read_only = TARGETS[target]
     if read_only:
         why = check_read_only(sql)

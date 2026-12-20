@@ -1,0 +1,15 @@
+# d1q.py checks prod and log SQL before calling Wrangler. Only test allows writes.
+prefix_rule(
+    pattern = ["python3", ".agents/skills/platform-data/scripts/d1q.py", ["prod", "log", "test"]],
+    decision = "allow",
+    match = [
+        'python3 .agents/skills/platform-data/scripts/d1q.py prod "SELECT 1"',
+        "python3 .agents/skills/platform-data/scripts/d1q.py log --file .tmp/query.sql --raw",
+        "python3 .agents/skills/platform-data/scripts/d1q.py test --file .tmp/setup.sql",
+    ],
+    not_match = [
+        "python3 .agents/skills/platform-data/scripts/d1q.py other",
+        "python3 other.py prod",
+        "npx wrangler d1 execute db --remote",
+    ],
+)
