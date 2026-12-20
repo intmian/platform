@@ -36,7 +36,7 @@ import {
 import {useAppActive} from "../shell/runtime";
 import "./Routine.css";
 import "./Overview.css";
-import {reportSaveFailed, trackSave} from "./saveStatus";
+import {SaveItem, toggleItems, trackSave} from "./saveTracker";
 
 /**
  * 关注页：只看收藏的清单（整个分组或其中一栏）。
@@ -192,21 +192,20 @@ export default function Overview(props: OverviewProps) {
         const g = groupByID.get(ot.GroupID);
         if (!g) return;
         const key = `t${ot.Task.ID}`;
-        const patch = (value: boolean) => setData((prev) => prev && {
+        const updated = {...ot.Task, Done: done};
+        setData((prev) => prev && {
             ...prev,
-            Tasks: (prev.Tasks ?? []).map((x) => x.Task.ID === ot.Task.ID ? {...x, Task: {...x.Task, Done: value}} : x),
+            Tasks: (prev.Tasks ?? []).map((x) => x.Task.ID === ot.Task.ID ? {...x, Task: updated} : x),
         });
         setTouched((prev) => new Set(prev).add(key));
-        patch(done);
         const ret = await guardWrite(() => trackSave(sendSetTaskDone({
             UserID: userID, DirID: g.DirID, GroupID: g.GroupID, SubGroupID: ot.SubGroupID, TaskID: ot.Task.ID, Done: done,
-        })));
+        }), [{key, title: ot.Task.Title}]));
         if (!ret.ok) {
-            reportSaveFailed([ot.Task.Title]);
-            // 之后又点过就以新的为准，不撤回
+            // 连点三次时第一次和第三次的 Done 相同，用对象判断才不会撤回新的勾选。
             setData((prev) => prev && {
                 ...prev,
-                Tasks: (prev.Tasks ?? []).map((x) => x.Task.ID === ot.Task.ID && x.Task.Done === done ? {...x, Task: {...x.Task, Done: !done}} : x),
+                Tasks: (prev.Tasks ?? []).map((x) => x.Task === updated ? {...x, Task: ot.Task} : x),
             });
         }
     };
@@ -230,17 +229,18 @@ export default function Overview(props: OverviewProps) {
             // 节奏层勾完会从列表里消失：把这次涉及的节奏层都记为“勾过”，留在原处
             leaves.forEach((l) => setTouched((prev) => new Set(prev).add(`r${gid}:${l.owner.key}`)));
         }
-        const ok = await writeRoutine(gid, changed, before, leaves.map((l) => l.task.Title));
+        const items = toggleItems(leaves, ret.changed);
+        const ok = await writeRoutine(gid, changed, before, items);
         if (!ok || !ret.text) return;
         if (ret.mode !== 'ahead') {
             message.info(ret.text);
             return;
         }
-        aheadToast(ret.text, () => writeRoutine(gid, undoNodes(changed, before), nodesRef.current[gid] ?? {}, leaves.map((l) => l.task.Title)).then());
+        aheadToast(ret.text, () => writeRoutine(gid, undoNodes(changed, before), nodesRef.current[gid] ?? {}, items).then());
     };
 
     /** 写入一个清单的节点，失败时只撤回这次改的、之后没再被改过的节点。 */
-    const writeRoutine = async (gid: number, changed: PRoutineNode[], before: Record<string, PRoutineNode>, labels: string[]) => {
+    const writeRoutine = async (gid: number, changed: PRoutineNode[], before: Record<string, PRoutineNode>, items: SaveItem[]) => {
         const rd = routineData.get(gid);
         if (!rd) return false;
         setNodes((prev) => {
@@ -250,9 +250,8 @@ export default function Overview(props: OverviewProps) {
             });
             return {...prev, [gid]: next};
         });
-        const res = await guardWrite(() => trackSave(sendSaveRoutine({UserID: userID, DirID: rd.group.DirID, GroupID: gid, Nodes: changed, DelTasks: []})));
+        const res = await guardWrite(() => trackSave(sendSaveRoutine({UserID: userID, DirID: rd.group.DirID, GroupID: gid, Nodes: changed, DelTasks: []}), items));
         if (!res.ok) {
-            reportSaveFailed(labels);
             // 只撤回这次改的、之后没再被改过的节点；整份退回会抹掉期间别的勾选
             setNodes((prev) => {
                 const next = {...(prev[gid] ?? {})};

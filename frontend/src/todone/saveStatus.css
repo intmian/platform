@@ -88,3 +88,42 @@
         animation-duration: 2s;
     }
 }
+
+.todone-save.err.expanded {
+    cursor: default;
+    height: auto;
+    width: min(280px, calc(100vw - 32px));
+    padding: 12px 14px 4px;
+    flex-direction: column;
+    align-items: stretch;
+    white-space: normal;
+    background: var(--ts-bg);
+}
+
+.todone-save-heading {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+}
+
+.todone-save.expanded ul {
+    margin: 0;
+    padding-left: 20px;
+    color: var(--ts-text);
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+    max-height: 30vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+}
+
+.todone-save.expanded button {
+    cursor: pointer;
+    font: inherit;
+    color: var(--ts-text);
+    border: none;
+    border-top: 1px solid var(--ts-border);
+    background: none;
+    min-height: 38px;
+}

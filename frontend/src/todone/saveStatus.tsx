@@ -1,104 +1,61 @@
 import {useEffect, useState, useSyncExternalStore} from "react";
 import {theme} from "antd";
+import {clearFails, getSaveStatus, subscribeSaveStatus} from "./saveTracker";
 import "./saveStatus.css";
-
-// 右下角的保存胶囊：例行清单和关注页的勾选是“界面先变、请求后发”，这里给一个看得见的回执。
-// 全局只有一份状态（还在路上的请求数、没存上的事项名），胶囊在 Todone 外层挂一次。
-
-let pending = 0;
-let fails: string[] = [];
-let snapshot = {pending, fails};
-const listeners = new Set<() => void>();
-
-function emit() {
-    snapshot = {pending, fails};
-    listeners.forEach((l) => l());
-}
-
-/** 记下一个保存请求，胶囊在它回来之前一直转。 */
-export function trackSave<T>(p: Promise<T>): Promise<T> {
-    pending++;
-    emit();
-    return p.finally(() => {
-        pending--;
-        emit();
-    });
-}
-
-/** 有事项没存上、已经撤回：胶囊变成红色感叹号，点开能看到是哪几项。 */
-export function reportSaveFailed(names: string[]) {
-    const named = names.filter(Boolean);
-    const add = (named.length ? named : ['改动']).filter((n) => !fails.includes(n));
-    fails = [...fails, ...add];
-    emit();
-}
-
-function clearFails() {
-    fails = [];
-    emit();
-}
-
-function useSaveStatus() {
-    return useSyncExternalStore((l) => {
-        listeners.add(l);
-        return () => listeners.delete(l);
-    }, () => snapshot);
-}
 
 // 时间都按“快速连点能合并成一次”来定：最后一个请求回来后再多转一会儿，
 // 这期间再点一下，胶囊接着转，不会先打个对勾又转起来。
 const MIN_SPIN = 900;   // 最少转这么久
 const QUIET = 600;      // 全部回来后再等这么久才打对勾
+const SLOW_SAVE = 1500;  // 弱网下明确告诉用户还在等保存结果
 const CHECK_HOLD = 1000;
 const FADE = 400;
 
 type Phase = 'hide' | 'spin' | 'ok' | 'fade';
 
 export function SaveBadge() {
-    const {pending, fails} = useSaveStatus();
+    const {pending, fails, saved} = useSyncExternalStore(subscribeSaveStatus, getSaveStatus);
     const {token} = theme.useToken();
     const [phase, setPhase] = useState<Phase>('hide');
-    const [spinSince, setSpinSince] = useState(0);
     const [open, setOpen] = useState(false);
-
-    // 一个小状态机：每次 pending / phase 变化重排下一步的定时器，旧的定时器在清理时取消
+    const [slow, setSlow] = useState(false);
+    const saving = pending > 0;
     useEffect(() => {
-        if (pending > 0) {
-            if (phase !== 'spin') {
-                setSpinSince(Date.now());
-                setPhase('spin');
-            }
+        if (!saving) {
+            setSlow(false);
             return;
         }
-        if (fails.length) {
-            if (phase !== 'hide') setPhase('hide');
+        const timer = window.setTimeout(() => setSlow(true), SLOW_SAVE);
+        return () => window.clearTimeout(timer);
+    }, [saving]);
+
+    // 最后一次保存确认后才显示对勾。新请求进来时取消之前的动画。
+    useEffect(() => {
+        if (!saved) {
+            setPhase('hide');
             return;
         }
-        let next: Phase, delay: number;
-        if (phase === 'spin') {
-            next = 'ok';
-            delay = Math.max(QUIET, MIN_SPIN - (Date.now() - spinSince));
-        } else if (phase === 'ok') {
-            next = 'fade';
-            delay = CHECK_HOLD;
-        } else if (phase === 'fade') {
-            next = 'hide';
-            delay = FADE;
-        } else {
-            return;
-        }
-        const t = window.setTimeout(() => setPhase(next), delay);
-        return () => window.clearTimeout(t);
-    }, [pending, phase, fails.length, spinSince]);
+        const delay = Math.max(saved.start + MIN_SPIN, saved.end + QUIET) - Date.now();
+        if (delay + CHECK_HOLD + FADE <= 0) return; // 重新进入页面时不重播旧回执
+        setPhase('spin');
+        const check = window.setTimeout(() => setPhase('ok'), delay);
+        const fade = window.setTimeout(() => setPhase('fade'), delay + CHECK_HOLD);
+        const hide = window.setTimeout(() => setPhase('hide'), delay + CHECK_HOLD + FADE);
+        return () => {
+            window.clearTimeout(check);
+            window.clearTimeout(fade);
+            window.clearTimeout(hide);
+        };
+    }, [saved]);
 
     useEffect(() => {
         if (!fails.length) setOpen(false);
     }, [fails.length]);
 
-    const showErr = fails.length > 0 && pending === 0;
-    const visible = showErr || phase === 'spin' || phase === 'ok';
-    const cls = ['todone-save', visible ? 'show' : '', phase === 'fade' && !showErr ? 'fade' : '', showErr ? 'err' : '', phase === 'ok' && !showErr ? 'ok' : '']
-        .filter(Boolean).join(' ');
+    const showErr = fails.length > 0 && !saving;
+    const spinning = saving || phase === 'spin';
+    const visible = spinning || phase === 'ok';
+    const cls = showErr ? 'todone-save show err' : `todone-save ${visible ? 'show' : ''} ${saving ? 'spin' : phase}`;
     const style = {
         '--ts-bg': token.colorBgElevated,
         '--ts-border': token.colorBorderSecondary,
@@ -109,20 +66,23 @@ export function SaveBadge() {
         '--ts-err-border': token.colorErrorBorder,
     } as React.CSSProperties;
 
-    const onClick = () => {
-        if (!showErr) return;
-        if (open) clearFails();
-        else setOpen(true);
-    };
+    if (showErr) {
+        const summary = fails.length === 1 ? `保存未确认 · ${fails[0]}` : `${fails.length} 项保存未确认`;
+        if (!open) return <button type="button" className={cls} style={style} onClick={() => setOpen(true)}
+                                 aria-label={`${summary}，查看详情`}>
+            <ErrIcon/>
+            <span className="todone-save-text">{summary}</span>
+        </button>;
+        return <div className={cls + ' expanded'} style={style}>
+            <div className="todone-save-heading"><ErrIcon/>保存未确认，请刷新核对</div>
+            <ul>{fails.map((name, i) => <li key={i}>{name}</li>)}</ul>
+            <button type="button" onClick={clearFails}>知道了</button>
+        </div>;
+    }
 
-    return <div className={cls} style={style} onClick={onClick} role={showErr ? 'button' : 'status'}
-                aria-label={showErr ? '有改动没存上' : phase === 'spin' ? '保存中' : undefined}>
-        {showErr
-            ? <>
-                <ErrIcon/>
-                {open && <span className="todone-save-text">失败已撤回：{fails.join('、')}</span>}
-            </>
-            : phase === 'spin' ? <SpinIcon/> : <CheckIcon/>}
+    return <div className={cls} style={style} role="status" aria-label={spinning ? '保存中' : visible ? '已保存' : undefined}>
+        {spinning ? <SpinIcon/> : <CheckIcon/>}
+        {saving && slow && <span>保存中…</span>}
     </div>;
 }
 

@@ -38,7 +38,7 @@ import {aggregate, Agg, buildModel, defaultNode, leafState, nextDone, Model, nod
 import "./Routine.css";
 import {pageDrawerProps, useAppActive, useIsAppActive} from "../shell/runtime";
 import {Highlight, normKeyword, SearchBox, textMatch} from "./search";
-import {reportSaveFailed, trackSave} from "./saveStatus";
+import {SaveItem, toggleItems, trackSave} from "./saveTracker";
 
 // ---------------- 工具 ----------------
 
@@ -364,10 +364,10 @@ export default function Routine(props: RoutineProps) {
     // 还有没存完的就关页面时让浏览器拦一下，回到前台也先不拉数据。
     const pendingRef = useRef(0);
     const [pending, setPending] = useState(0);
-    const track = useCallback(<T, >(p: Promise<T>): Promise<T> => {
+    const track = useCallback(<T extends {ok: boolean}>(p: Promise<T>, items: SaveItem[]): Promise<T> => {
         pendingRef.current++;
         setPending(pendingRef.current);
-        return trackSave(p).finally(() => {
+        return trackSave(p, items).finally(() => {
             pendingRef.current--;
             setPending(pendingRef.current);
         });
@@ -396,23 +396,28 @@ export default function Routine(props: RoutineProps) {
         return () => document.removeEventListener('visibilitychange', onVisible);
     }, [refreshOnReturn]);
 
-    // 失败提示里用的名字：没指定就按改动的节点找标题
+    // 非勾选操作单独记录，避免勾选成功误清掉节奏、停用等设置的失败提示。
     const titlesRef = useRef({subGroups, tasks});
     titlesRef.current = {subGroups, tasks};
-    const nodeTitles = (changed: PRoutineNode[]): string[] => {
+    const settingItems = (changed: PRoutineNode[], delTasks: RoutineDelTasks[]): SaveItem[] => {
         const {subGroups: sgs, tasks: ts} = titlesRef.current;
-        return changed.map((c) => {
-            if (c.Kind === RoutineNodeKind.Task) return Object.values(ts).flat().find((t) => t.ID === c.NodeID)?.Title ?? '';
-            if (c.Kind === RoutineNodeKind.SubGroup) return sgs.find((sg) => sg.ID === c.NodeID)?.Title ?? '';
-            return '';
-        }).filter(Boolean);
+        const titles = new Map(Object.values(ts).flat().map((t) => [t.ID, t.Title]));
+        const items = changed.map((n) => {
+            const name = n.Kind === RoutineNodeKind.Task ? titles.get(n.NodeID)
+                : n.Kind === RoutineNodeKind.SubGroup ? sgs.find((sg) => sg.ID === n.NodeID)?.Title : '清单';
+            return {key: `setting:${nodeKey(n.Kind, n.NodeID)}`, title: (name || '事项') + '设置'};
+        });
+        for (const del of delTasks) {
+            for (const id of del.TaskIDs) items.push({key: `delete:${id}`, title: '删除' + (titles.get(id) || '事项')});
+        }
+        return items;
     };
 
     /**
      * 写节点：界面先变，请求后发。失败时只撤回这次改的节点，而且只撤回之后没再被改过的
-     * （以前整份退回到请求前，会把期间别的勾选一起抹掉）。labels 是失败时胶囊里显示的名字。
+     * （以前整份退回到请求前，会把期间别的勾选一起抹掉）。
      */
-    const commit = useCallback(async (changed: PRoutineNode[], delTasks: RoutineDelTasks[] = [], labels?: string[]) => {
+    const commit = useCallback(async (changed: PRoutineNode[], delTasks: RoutineDelTasks[] = [], items?: SaveItem[]) => {
         const before = nodesRef.current;
         setNodes((prev) => {
             const next = {...prev};
@@ -431,9 +436,9 @@ export default function Routine(props: RoutineProps) {
                 return next;
             });
         }
-        const ret = await track(sendSaveRoutine({UserID: userID, DirID: dirID, GroupID: groupID, Nodes: changed, DelTasks: delTasks}));
+        const request = sendSaveRoutine({UserID: userID, DirID: dirID, GroupID: groupID, Nodes: changed, DelTasks: delTasks});
+        const ret = await track(request, items ?? settingItems(changed, delTasks));
         if (!ret.ok) {
-            reportSaveFailed(labels ?? nodeTitles(changed));
             setNodes((prev) => {
                 const next = {...prev};
                 changed.forEach((c) => {
@@ -461,12 +466,12 @@ export default function Routine(props: RoutineProps) {
         }
         const before = nodesRef.current;
         const changed = syncOwners(ret.changed);
-        const labels = leaves.map((l) => l.task.Title);
-        commit(changed, [], labels).then((ok) => {
+        const items = toggleItems(leaves, ret.changed);
+        commit(changed, [], items).then((ok) => {
             if (!ok || !ret.text) return;
             if (ret.mode !== 'ahead') return message.info(ret.text);
             // 撤销：把这次改到的节点原样放回去
-            aheadToast(ret.text, () => commit(undoNodes(changed, before), [], labels).then());
+            aheadToast(ret.text, () => commit(undoNodes(changed, before), [], items).then());
         });
     };
 
@@ -594,12 +599,11 @@ export default function Routine(props: RoutineProps) {
         const next = ids.map((id, i) => ({...byID.get(id)!, Index: i + 1}));
         const changed = next.filter((sg) => byID.get(sg.ID)!.Index !== sg.Index);
         setSubGroups(next);
-        track(Promise.all(changed.map((sg) => call(sendChangeSubGroup, {UserID: userID, ParentDirID: dirID, GroupID: groupID, Data: sg}))))
-            .then((rets) => {
-                if (rets.every((r) => r.ok)) return;
-                message.error('排序保存失败，已恢复');
-                loadAll().then();
-            });
+        const request = Promise.all(changed.map((sg) => call(sendChangeSubGroup, {UserID: userID, ParentDirID: dirID, GroupID: groupID, Data: sg})))
+            .then((rets) => ({ok: rets.every((r) => r.ok)}));
+        track(request, [{key: `order:${groupID}`, title: '卡片排序'}]).then((ret) => {
+            if (!ret.ok) loadAll().then();
+        });
     };
 
     const onDragMove = (e: DragMoveEvent) => {
