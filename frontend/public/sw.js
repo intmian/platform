@@ -24,6 +24,8 @@ self.addEventListener("fetch", (event) => {
     const url = new URL(req.url);
     if (url.origin !== self.location.origin) return;
     if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/share-link/")) return;
+    // 对外展示站是独立页面，不能被当成平台的 index.html 缓存
+    if (url.pathname === "/apps" || url.pathname.startsWith("/apps/")) return;
 
     if (req.mode === "navigate") {
         event.respondWith(networkFirstPage(req));
