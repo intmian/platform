@@ -35,9 +35,10 @@
 
 ## 对外展示站（`/apps/`）
 
-- 给作者的 iOS App（我来我见、代号：睡眠）做的推广页和隐私政策，纯对外、不登录、不经过外壳（拍过板）：`apps/**/index.html` 是 Vite 多页面入口，代码在 `src/apps-site`，不用 antd 和 `--pf-*`。每个页面有自己的 HTML（分享卡片、标题、图标是 App 自己的，也不加载平台主包），加页面时同时在 `vite.config.js` 的 `input` 和 `src/apps-site/route.ts` 里登记。线上 Caddy 的配置不在仓库里，不确定它会按目录找 `index.html`，所以落回平台 `index.html` 时由 `src/main.tsx` 按路径兜底渲染展示页，地址末尾少斜杠也能打开。
+- 给作者的 iOS App（我来我见、代号：睡眠）做的推广页和隐私政策，纯对外、不登录、不经过外壳（拍过板）：`apps/**/index.html` 是 Vite 多页面入口，代码在 `src/apps-site`，不用 antd 和 `--pf-*`。每个页面有自己的 HTML（分享卡片、标题、图标是 App 自己的，也不加载平台主包），加页面时同时在 `vite.config.js` 的 `input` 和 `src/apps-site/route.ts` 里登记。线上 Caddy（配置不在仓库里）不会按目录找 `index.html`（2026-12-21 实测 `/apps/codemap/` 返回的是平台的 `index.html`），所以线上实际走的是 `src/main.tsx` 的兜底：按路径直接渲染展示页，页面正常，但分享卡片和网页源码里的标题是 Platform。Caddy 的 `try_files` 加上 `{path}/index.html` 后就会直接用独立页面。
 - 文案是广告口吻，不写任何防御性、免责的话；改完文案要过一遍去 AI 味。“代号：睡眠”是 App 的全称，“代号：”是名字的一部分。
 - `sw.js` 不处理 `/apps` 下的页面，否则展示页会被当成平台的 `index.html` 缓存。
+- 我来我见的宣传片来自 `code_map/tools/promo-video/out/` 的微信版（720p，有声音，点了才播）；完整版 1080p 约 100MB，不放网页。
 - 素材是压缩过的网页版；原图和素材说明在各 App 仓库的 `assets/cache/promo/`（不入库）。隐私页内容对照过 code_map 代码，App 的数据行为变了要同步改并更新生效日期。
 
 ## 复用和约定

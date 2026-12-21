@@ -1,6 +1,6 @@
 import {useRef} from "react";
-import {ALL_APPS, ShowcaseApp} from "./data";
-import {Phone, SiteFooter, Tagline, useReveal} from "./parts";
+import {ALL_APPS, Science, ShowcaseApp} from "./data";
+import {Phone, PromoPlayer, SiteFooter, StatusBadge, Tagline, useReveal} from "./parts";
 
 export function AppPage({app}: {app: ShowcaseApp}) {
     useReveal();
@@ -13,6 +13,7 @@ export function AppPage({app}: {app: ShowcaseApp}) {
             <a className="topbar__brand" href={`/apps/${app.slug}/`}>
                 <img src={app.icon} alt=""/>
                 <span>{app.name}</span>
+                <StatusBadge text={app.status}/>
             </a>
             <nav className="topbar__nav">
                 <a href="#features">功能</a>
@@ -24,9 +25,12 @@ export function AppPage({app}: {app: ShowcaseApp}) {
         <section className="hero">
             <div className="hero__text">
                 <img className="hero__icon" src={app.icon} alt={app.name}/>
-                <p className="hero__name">{app.name}</p>
+                <p className="hero__name">{app.name}<StatusBadge text={app.status}/></p>
                 <h1 className="hero__tagline"><Tagline text={app.tagline}/></h1>
                 <p className="hero__intro">{app.intro}</p>
+                {app.promo && <a className="hero__promo" href="#promo">
+                    <span className="hero__promo-play">▶</span>看宣传片<span className="hero__promo-len">{app.promo.length}</span>
+                </a>}
                 <ul className="hero__meta">
                     {app.meta.map((m) => <li key={m}>{m}</li>)}
                 </ul>
@@ -36,6 +40,13 @@ export function AppPage({app}: {app: ShowcaseApp}) {
                 <Phone media={app.heroVideo} className="phone--hero"/>
             </div>
         </section>
+
+        {app.promo && <section className="promo reveal" id="promo">
+            <h2 className="section-title">宣传片</h2>
+            <PromoPlayer src={app.promo.src} poster={app.promo.poster}/>
+        </section>}
+
+        {app.science && <ScienceSection science={app.science}/>}
 
         <section className="highlights">
             {app.highlights.map((h, i) => (
@@ -78,7 +89,7 @@ export function AppPage({app}: {app: ShowcaseApp}) {
                     <img src={o.icon} alt=""/>
                     <div>
                         <span className="next-app__label">也看看</span>
-                        <strong>{o.name}</strong>
+                        <strong>{o.name}<StatusBadge text={o.status}/></strong>
                         <span className="next-app__tagline">{o.tagline}</span>
                     </div>
                     <span className="next-app__arrow">→</span>
@@ -117,5 +128,36 @@ function Gallery({app}: {app: ShowcaseApp}) {
                 </figure>
             ))}
         </div>
+    </section>;
+}
+
+// 睡眠的两个指标：并排两张卡，各自讲回答什么、刻度怎么读、依据什么研究
+function ScienceSection({science}: {science: Science}) {
+    return <section className="science">
+        <div className="science__head reveal">
+            <h2 className="section-title">{science.title}</h2>
+            <p className="science__intro">{science.intro}</p>
+        </div>
+        <div className="science__grid">
+            {science.metrics.map((m, i) => (
+                <div key={m.name} className={`metric metric--${i} reveal`}>
+                    <span className="metric__kind">{m.kind}</span>
+                    <h3>{m.name}</h3>
+                    <p className="metric__q">{m.question}</p>
+                    <ol className="metric__scale">
+                        {m.scale.map((row) => (
+                            <li key={row.value}><strong>{row.value}</strong><span>{row.label}</span></li>
+                        ))}
+                    </ol>
+                    <p className="metric__basis">{m.basis}</p>
+                </div>
+            ))}
+        </div>
+        <div className="science__stats reveal">
+            {science.stats.map((st) => (
+                <div key={st.label}><strong>{st.value}</strong><span>{st.label}</span></div>
+            ))}
+        </div>
+        <p className="science__refs reveal">依据：{science.refs.join(" · ")}</p>
     </section>;
 }

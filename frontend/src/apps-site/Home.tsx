@@ -1,5 +1,5 @@
 import {ALL_APPS} from "./data";
-import {Phone, SiteFooter, Tagline} from "./parts";
+import {Phone, SiteFooter, StatusBadge, Tagline} from "./parts";
 
 // 展示站首页：每个 App 一张大卡片，卡片用各自的配色
 const CARD_SHOT: Record<string, string> = {
@@ -19,7 +19,7 @@ export function Home() {
                    href={`/apps/${a.slug}/`}>
                     <div className="home-card__text">
                         <img className="home-card__icon" src={a.icon} alt=""/>
-                        <h2>{a.name}</h2>
+                        <h2>{a.name}<StatusBadge text={a.status}/></h2>
                         <p className="home-card__tagline"><Tagline text={a.tagline}/></p>
                         <p className="home-card__intro">{a.intro}</p>
                         <span className="home-card__cta">进去看看 →</span>

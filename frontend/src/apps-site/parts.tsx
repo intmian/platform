@@ -1,4 +1,4 @@
-import {ReactNode, useEffect, useRef} from "react";
+import {ReactNode, useEffect, useRef, useState} from "react";
 import {Media} from "./data";
 
 // 手机外框：截图或录屏放在里面，顶部画一个灵动岛
@@ -48,6 +48,27 @@ export function useReveal() {
         els.forEach((el) => io.observe(el));
         return () => io.disconnect();
     }, []);
+}
+
+// 名字旁边的状态小标（Beta、开发中）
+export function StatusBadge({text}: {text: string}) {
+    return <span className="badge">{text}</span>;
+}
+
+// 宣传片：有声音，不自动播。先显示封面和大播放键，点了才加载并带声音播放，之后用系统自带的控制条
+export function PromoPlayer({src, poster}: {src: string; poster: string}) {
+    const ref = useRef<HTMLVideoElement>(null);
+    const [started, setStarted] = useState(false);
+    const start = () => {
+        setStarted(true);
+        ref.current?.play().catch(() => undefined);
+    };
+    return <div className="promo__player">
+        <video ref={ref} src={src} poster={poster} controls={started} playsInline preload="none"/>
+        {!started && <button className="promo__start" onClick={start} aria-label="播放宣传片">
+            <span>▶</span>
+        </button>}
+    </div>;
 }
 
 // 标语按逗号分段，每段内部不折行，避免“一 / 寸寸揭开”这种断法
