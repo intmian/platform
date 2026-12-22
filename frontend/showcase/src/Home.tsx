@@ -11,6 +11,7 @@ export function Home() {
     return <div className="site site--home">
         <header className="home-hero">
             <h1>intmian</h1>
+            <p className="home-hero__bio">字节跳动游戏服务器后端，独立开发者</p>
         </header>
 
         <div className="home-cards">
