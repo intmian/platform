@@ -28,9 +28,16 @@ export function AppPage({app}: {app: ShowcaseApp}) {
                 <p className="hero__name">{app.name}<StatusBadge text={app.status}/></p>
                 <h1 className="hero__tagline"><Tagline text={app.tagline}/></h1>
                 <p className="hero__intro">{app.intro}</p>
-                {app.promo && <a className="hero__promo" href="#promo">
-                    <span className="hero__promo-play">▶</span>看宣传片<span className="hero__promo-len">{app.promo.length}</span>
-                </a>}
+                <div className="hero__actions">
+                    {app.beta && <a className="hero__beta" href={app.beta.url} target="_blank" rel="noreferrer">参加测试</a>}
+                    {app.promo && <a className="hero__promo" href="#promo">
+                        <span className="hero__promo-play">▶</span>看宣传片<span className="hero__promo-len">{app.promo.length}</span>
+                    </a>}
+                </div>
+                {app.beta && <div className="hero__qr">
+                    <img src={app.beta.qr} alt="TestFlight 二维码"/>
+                    <span>iPhone 相机扫一扫<br/>用 TestFlight 安装</span>
+                </div>}
                 <ul className="hero__meta">
                     {app.meta.map((m) => <li key={m}>{m}</li>)}
                 </ul>

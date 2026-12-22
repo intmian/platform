@@ -53,6 +53,7 @@ export interface ShowcaseApp {
     meta: string[];        // 平台、系统要求这类一行小字
     heroVideo: Media;
     promo?: {src: string; poster: string; length: string};  // 带声音的宣传片，点了才播
+    beta?: {url: string; qr: string};  // TestFlight 公开链接和对应的二维码（换链接时两个一起换）
     science?: Science;
     highlights: Highlight[];
     film?: {title: string; text: string; media: Media};
@@ -77,6 +78,7 @@ export const CODEMAP: ShowcaseApp = {
     heroVideo: {kind: "video", src: cm("video-1.mp4"), poster: cm("video-1-poster.jpg")},
     // 宣传片在 code_map/tools/promo-video，这里放的是 out/微信版（720p）
     promo: {src: cm("promo.mp4"), poster: cm("promo-poster.jpg"), length: "2:26"},
+    beta: {url: "https://testflight.apple.com/join/FajRyWWj", qr: cm("testflight-qr.svg")},
     highlights: [
         {
             title: "走过就揭开",
