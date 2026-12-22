@@ -3,8 +3,8 @@ import {Phone, SiteFooter, StatusBadge, Tagline} from "./parts";
 
 // 展示站首页：每个 App 一张大卡片，卡片用各自的配色
 const CARD_SHOT: Record<string, string> = {
-    codemap: "/apps/codemap/media/02-reveal.jpg",
-    codesleep: "/apps/codesleep/media/09-home-dark.jpg",
+    codemap: "/codemap/media/02-reveal.jpg",
+    codesleep: "/codesleep/media/09-home-dark.jpg",
 };
 
 export function Home() {
@@ -16,7 +16,7 @@ export function Home() {
         <div className="home-cards">
             {ALL_APPS.map((a, i) => (
                 <a key={a.slug} className={`home-card home-card--${a.theme} rise`} style={{animationDelay: `${i * 120}ms`}}
-                   href={`/apps/${a.slug}/`}>
+                   href={`/${a.slug}/`}>
                     <div className="home-card__text">
                         <img className="home-card__icon" src={a.icon} alt=""/>
                         <h2>{a.name}<StatusBadge text={a.status}/></h2>

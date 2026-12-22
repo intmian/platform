@@ -1,4 +1,4 @@
-/* 对外展示站（/apps/）样式。和平台本体完全独立：不用 antd、不用 --pf-* 变量。
+/* 对外展示站样式。和平台本体完全独立：不用 antd、不用 --pf-* 变量。
    两套主题跟着 App 自己的气质走：我来我见 = 羊皮纸古地图（parchment），睡眠 = 夜空（night）。 */
 
 *, *::before, *::after { box-sizing: border-box; }

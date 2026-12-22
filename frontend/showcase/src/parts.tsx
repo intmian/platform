@@ -82,7 +82,7 @@ export function SiteFooter({children}: {children?: ReactNode}) {
     return <footer className="site-footer">
         {children}
         <div className="site-footer__line">
-            <a href="/apps/">全部 App</a>
+            <a href="/">全部 App</a>
             <span>© {new Date().getFullYear()}</span>
         </div>
     </footer>;

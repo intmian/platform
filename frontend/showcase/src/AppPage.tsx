@@ -10,7 +10,7 @@ export function AppPage({app}: {app: ShowcaseApp}) {
         <div className="site__bg" aria-hidden/>
 
         <header className="topbar">
-            <a className="topbar__brand" href={`/apps/${app.slug}/`}>
+            <a className="topbar__brand" href={`/${app.slug}/`}>
                 <img src={app.icon} alt=""/>
                 <span>{app.name}</span>
                 <StatusBadge text={app.status}/>
@@ -18,7 +18,7 @@ export function AppPage({app}: {app: ShowcaseApp}) {
             <nav className="topbar__nav">
                 <a href="#features">功能</a>
                 {app.privacyPath && <a href={app.privacyPath}>隐私</a>}
-                <a href="/apps/">全部 App</a>
+                <a href="/">全部 App</a>
             </nav>
         </header>
 
@@ -85,7 +85,7 @@ export function AppPage({app}: {app: ShowcaseApp}) {
 
         <SiteFooter>
             {others.map((o) => (
-                <a key={o.slug} className={`next-app next-app--${o.theme}`} href={`/apps/${o.slug}/`}>
+                <a key={o.slug} className={`next-app next-app--${o.theme}`} href={`/${o.slug}/`}>
                     <img src={o.icon} alt=""/>
                     <div>
                         <span className="next-app__label">也看看</span>

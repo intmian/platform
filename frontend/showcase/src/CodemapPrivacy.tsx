@@ -1,7 +1,7 @@
 import {CODEMAP} from "./data";
 import {SiteFooter} from "./parts";
 
-// 我来我见隐私政策（App Store 填这个地址：/apps/codemap/privacy/）。
+// 我来我见隐私政策（App Store 填这个地址：/codemap/privacy/）。
 // 内容都对照过 code_map 的代码（权限声明、联网的地方、诊断包），App 行为变了要同步改这里，
 // 改的时候顺手更新“生效日期”。
 const UPDATED = "2026 年 12 月 21 日";
@@ -10,13 +10,13 @@ export function CodemapPrivacy() {
     return <div className="site site--parchment site--doc">
         <div className="site__bg" aria-hidden/>
         <header className="topbar">
-            <a className="topbar__brand" href="/apps/codemap/">
+            <a className="topbar__brand" href="/codemap/">
                 <img src={CODEMAP.icon} alt=""/>
                 <span>{CODEMAP.name}</span>
             </a>
             <nav className="topbar__nav">
-                <a href="/apps/codemap/">介绍</a>
-                <a href="/apps/">全部 App</a>
+                <a href="/codemap/">介绍</a>
+                <a href="/">全部 App</a>
             </nav>
         </header>
 

@@ -1,5 +1,5 @@
-// 对外展示站（/apps/）的全部文案和素材清单。
-// 素材在 public/apps/<slug>/media/，原图和素材说明在各 App 仓库的 assets/cache/promo/（不入库）。
+// 对外展示站的全部文案和素材清单。
+// 素材在 public/<slug>/media/，原图和素材说明在各 App 仓库的 assets/cache/promo/（不入库）。
 
 export interface Media {
     kind: "image" | "video";
@@ -61,8 +61,8 @@ export interface ShowcaseApp {
     privacyPath?: string;
 }
 
-const cm = (f: string) => `/apps/codemap/media/${f}`;
-const cs = (f: string) => `/apps/codesleep/media/${f}`;
+const cm = (f: string) => `/codemap/media/${f}`;
+const cs = (f: string) => `/codesleep/media/${f}`;
 
 export const CODEMAP: ShowcaseApp = {
     slug: "codemap",
@@ -131,7 +131,7 @@ export const CODEMAP: ShowcaseApp = {
         {title: "地点标记", text: "在走过的地方写几句话、配最多 9 张照片，放进当天的游记。"},
         {title: "擦掉不想留的路线", text: "用画笔、圈选或选一段时间擦掉某段路线，擦错了随时撤销。"},
     ],
-    privacyPath: "/apps/codemap/privacy/",
+    privacyPath: "/codemap/privacy/",
 };
 
 export const CODESLEEP: ShowcaseApp = {
