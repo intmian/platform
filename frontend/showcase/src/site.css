@@ -385,7 +385,7 @@ h1, h2, h3, p { margin: 0; }
     padding: calc(env(safe-area-inset-top) + clamp(28px, 5vw, 48px)) var(--pad) clamp(20px, 3vw, 28px);
 }
 .home-hero h1 { font-size: 22px; font-weight: 700; letter-spacing: .02em; }
-.home-hero__bio { margin-top: 6px; font-size: 15px; line-height: 1.6; color: var(--muted); }
+.home-hero__bio { margin-top: 10px; font-size: 17px; line-height: 1.7; color: var(--muted); }
 .home-cards {
     max-width: calc(var(--w) + 2 * var(--pad)); margin: 0 auto; padding: 0 var(--pad);
     display: flex; flex-direction: column; gap: 28px;
