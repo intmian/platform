@@ -1,50 +1,81 @@
-import {useMemo} from 'react';
-import {Calendar} from 'antd';
+import {useEffect, useState} from 'react';
+import {Calendar, ConfigProvider, ThemeConfig} from 'antd';
 import dayjs, {Dayjs} from 'dayjs';
-import zhLocale from 'antd/lib/calendar/locale/zh_CN.js';
+import {useAppActive} from '../shell/runtime';
+import {anniversaries, anniversaryStats, nearestAnniversary} from './anniversaries';
+import {CrystalHeart, FloatingHearts} from './LoveHearts';
 import './love.css';
 
-const anniversaryDate: Dayjs = dayjs('2022-12-18');
-
-const Anniversary = () => {
-    // 50 个随机位置、随机时长（2 到 5 秒）的漂浮爱心；只在挂载时生成一次
-    const hearts = useMemo(() => Array.from({length: 50}).map(() => ({
-        top: `${Math.random() * 100}%`,
-        left: `${Math.random() * 100}%`,
-        duration: Math.random() * 3 + 2,
-    })), []);
-
-    return <div className="love-page">
-        {hearts.map((h, index) => (
-            <div
-                key={index}
-                className="love-floating-heart"
-                style={{top: h.top, left: h.left, animationDuration: `${h.duration}s`}}
-            >
-                💖
-            </div>
-        ))}
-        <LovePanel/>
-    </div>;
+const calendarTheme: ThemeConfig = {
+    token: {
+        colorPrimary: '#de3763',
+        colorText: '#542c3e',
+        colorBorder: '#f2e4ea',
+        controlHeightSM: 30,
+    },
+    components: {Calendar: {miniContentHeight: 232}},
 };
 
-const LovePanel = () => {
-    const today = dayjs();
-    const daysTogether = today.diff(anniversaryDate, 'day');
-    const nextAnniversary = anniversaryDate.add(Math.floor(daysTogether / 365) + 1, 'year');
-    const daysToNextAnniversary = nextAnniversary.diff(today, 'day');
+function useToday() {
+    const [today, setToday] = useState(() => dayjs().startOf('day'));
+    function refresh() {
+        const current = dayjs().startOf('day');
+        setToday(previous => current.isSame(previous) ? previous : current);
+    }
+    useAppActive(refresh);
+    useEffect(() => {
+        const timer = window.setTimeout(refresh, today.add(1, 'day').diff(dayjs()) + 100);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+            window.clearTimeout(timer);
+            document.removeEventListener('visibilitychange', refresh);
+        };
+    }, [today]);
+    return today;
+}
 
-    return (
-        <div className="love-panel">
-            <div className="love-panel-row"><div className="love-center-heart">❤️</div></div>
-            <div className="love-panel-row"><p className="love-large-text">爱你宝宝</p></div>
-            <div className="love-panel-row">
-                <Calendar fullscreen={false} value={anniversaryDate} locale={zhLocale}/>
+export default function Anniversary() {
+    const today = useToday();
+    const [selection, setSelection] = useState<typeof anniversaries[number] | null>(null);
+    const event = selection ?? nearestAnniversary(today);
+    // 翻看日历只改变当前浏览的日期，倒计时始终跟着所选纪念日。
+    const [viewDate, setViewDate] = useState<Dayjs | null>(null);
+    const [mode, setMode] = useState<'month' | 'year'>('month');
+    const {remaining, elapsed, years} = anniversaryStats(event.date, today);
+    const title = event.name + ('零一二三四五六七八九十'[years] ?? years) + '周年';
+
+    return <main className="love-page">
+        <FloatingHearts/>
+        <div className="love-center">
+            <CrystalHeart/>
+            <h1>爱你宝宝</h1>
+            <div className="love-count" aria-live="polite">
+                {remaining === 0
+                    ? <>今天是我们的<strong>{title}</strong></>
+                    : <>距离{title}还有 <strong>{remaining}</strong> 天</>}
             </div>
-            <div className="love-panel-row"><p className="love-large-text">我们已经在一起 {daysTogether} 天了！</p></div>
-            <div className="love-panel-row"><p className="love-large-text">距离下一周年还有 {daysToNextAnniversary} 天！</p></div>
+            <div className="love-panel">
+                <div className="love-events" role="group" aria-label="选择纪念日">
+                    {anniversaries.map(item =>
+                        <button type="button" key={item.name} aria-pressed={event === item} onClick={() => {
+                            setSelection(item);
+                            setViewDate(null);
+                            setMode('month');
+                        }}>
+                            {item.name}
+                            <time dateTime={item.date.format('YYYY-MM-DD')}>{item.date.format('YYYY.MM.DD')}</time>
+                        </button>)}
+                </div>
+                <ConfigProvider theme={calendarTheme}>
+                    <Calendar fullscreen={false} value={viewDate ?? event.date} mode={mode}
+                              onPanelChange={(_, nextMode) => setMode(nextMode)}
+                              onSelect={(date, {source}) => {
+                                  setViewDate(date);
+                                  if (source === 'month') setMode('month');
+                              }}/>
+                </ConfigProvider>
+            </div>
+            <p className="love-since">{event.since} <strong>{elapsed}</strong> {event.suffix}</p>
         </div>
-    );
-};
-
-export default Anniversary;
+    </main>;
+}

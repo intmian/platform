@@ -1,61 +1,208 @@
+/* 纪念日的粉紫底色也延伸到手机回弹区域。 */
+html:has(.love-page), body:has(.love-page) {
+    background: #f7edff;
+}
+
 .love-page {
+    --love-rose: #c52a57;
+    --love-pink: #ffe9f0;
+    --love-ink: #542c3e;
     position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    min-height: 100dvh;
+    box-sizing: border-box;
+    padding: max(23px, var(--safe-top)) 14px max(26px, var(--safe-bottom));
+    color: var(--love-ink);
+    text-align: center;
+    font: 14px/1.4 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    background:
+        radial-gradient(ellipse at 50% 20%, #fff9f3 3%, transparent 55%),
+        radial-gradient(ellipse at 8% 22%, #ffe1e9, transparent 63%),
+        linear-gradient(160deg, #f7edff, var(--love-pink) 50%, #f7edff);
+}
+
+.love-floating {
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
     overflow: hidden;
-    background-color: #f9f0ff;
     display: flex;
-    justify-content: center;
-    align-items: center;
-    height: 100vh;
+    justify-content: space-between;
+}
+
+.love-field {
+    position: relative;
+    width: max(16%, calc(50% - 185px));
+}
+
+.love-right {
+    transform: scaleX(-1);
+}
+
+.love-field svg {
+    position: absolute;
+    translate: -50% -50%;
+    overflow: visible;
+    animation: love-float ease-in-out infinite alternate;
+}
+
+.love-field .love-star {
+    animation-name: love-twinkle;
+    filter: drop-shadow(0 0 4px #fff8db);
+}
+
+.love-candy:nth-child(even) {
+    filter: hue-rotate(-18deg);
+}
+
+.love-heart {
+    width: clamp(173px, 49vw, 204px);
+    display: block;
+    margin: auto;
+    overflow: visible;
+}
+
+.love-pulse {
+    transform-origin: 105px 61px;
+    animation: love-pulse 3.6s ease-in-out infinite;
+    filter: drop-shadow(0 5px 9px #fc43663b);
+}
+
+.love-glints {
+    transform-origin: center;
+    animation: love-twinkle 2.8s ease-in-out infinite alternate;
 }
 
 @keyframes love-float {
-    0% {
-        transform: translateY(0) scale(1);
-    }
-    50% {
-        transform: translateY(-20px) scale(1.2);
-    }
-    100% {
-        transform: translateY(0) scale(1);
-    }
+    from { transform: translate(-5px, 12px) rotate(-9deg); }
+    to { transform: translate(6px, -15px) rotate(8deg); }
 }
 
-/* 漂浮的小爱心；位置和动画时长由行内样式给 */
-.love-floating-heart {
-    position: absolute;
-    font-size: 24px;
-    color: #eb2f96;
-    animation-name: love-float;
-    animation-timing-function: ease-in-out;
-    animation-iteration-count: infinite;
+@keyframes love-twinkle {
+    from { opacity: .31; scale: .72; }
+    to { opacity: 1; scale: 1.07; }
+}
+
+@keyframes love-pulse {
+    0%, 100% { transform: translateY(1px); }
+    50% { transform: translateY(-4px) scale(1.035); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .love-field svg, .love-pulse, .love-glints { animation: none; }
+}
+
+.love-center {
+    width: min(100%, 358px);
+    min-width: 0;
+}
+
+.love-center h1 {
+    font-size: 25px;
+    font-weight: 600;
+    letter-spacing: .12em;
+    margin: 3px 0 8px;
+}
+
+.love-center strong {
+    color: var(--love-rose);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    font-size: 22px;
+}
+
+.love-count {
+    font-size: clamp(16px, 4.3vw, 17px);
+    margin-bottom: 18px;
+}
+
+.love-count strong {
+    font-size: clamp(25px, 6.8vw, 29px);
+    margin: 0 4px;
+    line-height: 1.2;
+}
+
+.love-since {
+    margin: 18px 0 0;
+    font-size: 18px;
 }
 
 .love-panel {
+    background: var(--pf-bg);
+    border-radius: 21px;
+    box-shadow: 0 12px 36px #a5396117, 0 2px 6px #b34b6910;
+    padding: clamp(9px, 2.5vw, 12px);
+}
+
+.love-events {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 3px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--pf-border-2);
+}
+
+.love-events button {
+    border: none;
+    background: none;
+    border-radius: 12px;
+    padding: 8px 0 7px;
+    color: inherit;
+    cursor: pointer;
+    line-height: 1.4;
+    font-family: inherit;
+    font-size: 15px;
+    font-weight: 500;
+}
+
+.love-events time {
+    display: block;
+    font-size: 12px;
+    font-weight: 400;
+    font-variant-numeric: tabular-nums;
+    color: #816170;
+    margin-top: 3px;
+}
+
+.love-events button:hover { background: var(--pf-fill-4); }
+.love-events button[aria-pressed=true] {
+    background: var(--love-pink);
+    color: var(--love-rose);
+}
+.love-events button[aria-pressed=true] time { color: inherit; }
+
+/* 保留 antd 的年月选择器和切换按钮，手机上也只占一行。 */
+.love-panel .ant-picker-calendar .ant-picker-calendar-header {
     display: flex;
-    flex-direction: column;
-    justify-content: center;
-    align-items: center;
-    height: 400px;
-    max-height: 100%;
-    width: 300px;
-    min-width: 300px;
-    z-index: 1;
+    padding-inline: 3px;
 }
 
-.love-panel-row {
-    display: flex;
-    justify-content: center;
-    align-items: center;
-    width: 100%;
-    text-align: center;
+.love-panel .ant-picker-calendar-header .ant-picker-calendar-year-select,
+.love-panel .ant-picker-calendar-header .ant-picker-calendar-month-select,
+.love-panel .ant-picker-calendar-header .ant-picker-calendar-mode-switch {
+    width: auto;
 }
 
-.love-center-heart {
-    font-size: 128px;
-    color: #eb2f96;
+.love-panel .ant-picker-calendar-header .ant-picker-calendar-mode-switch {
+    margin: 0 0 0 auto;
 }
 
-.love-large-text {
-    font-size: 24px;
-    margin-top: 2px;
+.love-panel .ant-picker-calendar .ant-picker-panel {
+    border: none;
+}
+
+.love-panel .ant-picker-calendar .ant-picker-body {
+    padding: 0 0 4px;
+}
+
+.love-panel .ant-picker-date-panel .ant-picker-cell {
+    padding-block: 2px;
+}
+
+.love-panel .ant-picker-date-panel .ant-picker-cell .ant-picker-cell-inner {
+    min-width: 30px;
+    border-radius: 50%;
 }
