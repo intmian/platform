@@ -45,6 +45,31 @@ class AccountTests(unittest.TestCase):
         self.assertNotIn('plt_', text)
         return text
 
+    def test_offline_guide(self):
+        self.assertIn('Platform', self.cli('guide'))
+        for topic in ('money', 'library', 'todone', 'routine', 'subscription', 'platform'):
+            self.assertIn('# ', self.cli('guide', topic))
+        self.assertIn('moneyRecordResp', self.cli('guide', 'api', 'record/update'))
+        self.assertIn('investmentPrincipalChangeCents', self.cli('guide', 'api', 'ReconciliationEntry'))
+        self.assertIn('OverviewTask', self.cli('guide', 'api', 'getOverview'))
+        self.assertFalse(self.requests)
+
+    def test_read_and_write_paths(self):
+        self.login_pair()
+        self.requests.clear()
+        for path in ('/misc/money/record/compute', 'misc/subscription/check', '/misc/money/import/excel/preview'):
+            self.assertIn('预览', self.cli('post', path))
+        self.assertFalse(self.requests)
+        for path in ('/misc/money/book/export-json', '/admin/services', '/misc/subscription/list'):
+            self.cli('post', path)
+            self.assertEqual(self.requests[-1][1], path)
+        self.assertFalse(self.state.exists())
+
+    def test_generic_failure_is_nonzero(self):
+        self.login_pair()
+        with patch.object(plat.Client, 'post', return_value={'code': 1, 'msg': 'failed'}):
+            self.assertIn('failed', self.cli('post', '/misc/money/book/list', code=1))
+
     def test_existing_login(self):
         old = {'prod': {'user': 'main', 'token': 'plt_one', 'base': 'https://example.test'}}
         self.config.write_text(json.dumps(old))

@@ -488,3 +488,22 @@ def diff_lines(title: str, old: dict, new_title: str, new: dict) -> list[str]:
     """改动前后的差别，- 是原来的，+ 是改成的。"""
     diff = difflib.unified_diff(describe(title, old), describe(new_title, new), n=0, lineterm='')
     return [ln for ln in diff if not ln.startswith(('---', '+++', '@@'))]
+
+
+def score_sort_key(score: str) -> int:
+    return int(score[0]) * 3 + (1 if '+' in score else -1 if '-' in score else 0) if score else 0
+
+
+def timeline(summary: dict, extra: dict):
+    """同 extractTimeline 的逐条日志。断点作用于整个作品，不把评分正文带进时间线。"""
+    cutoff = latest_log(extra, lambda log: log.get('type') == LOG_CUTOFF)
+    start = parse_time(cutoff.get('time') if cutoff else None)
+    for rnd in extra.get('rounds') or []:
+        for log in rnd.get('logs') or []:
+            if log.get('type') not in (LOG_ADD, LOG_CHANGE_STATUS, LOG_SCORE):
+                continue
+            if parse_time(log.get('time')) < start:
+                continue
+            yield dict(id=summary['id'], groupId=summary['groupId'], title=summary['title'], category=summary['category'],
+                       round=rnd.get('name'), roundId=rnd.get('id'), time=log.get('time'), type=log['type'],
+                       status=log.get('status'), score=score_text(log), event=log_text(log, ids=False))

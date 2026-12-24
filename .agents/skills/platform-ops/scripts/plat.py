@@ -11,11 +11,13 @@
   call <服务> <命令> ['<json>'|@文件|-]   调 /service/<服务>/<命令>，自动补 UserID
   post <路径> ['<json>'|@文件|-]          调任意 POST 接口，如 /misc/money/book/list
 
+  guide [主题] [关键词]                  离线查看业务指南、查接口，如 guide api record/update
+  money ...                             家庭记账，见 plat.py money -h
   library ...                           娱乐库，见 plat.py library -h 和技能文档
 
 线上数据写操作默认只预览，确认无误后加 --yes 才执行。执行过的写操作在本机留一份记录
-（~/.local/state/platform-cli/writes-YYYYMM.jsonl，含改前数据），不往数据库里写任何额外东西。
-通用 call/post 按命令名判断读写：get/list/search/check 开头（或路径以 /list、/get 等结尾）视为只读。
+（~/.local/state/platform-cli/writes-YYYYMM.jsonl，通用命令记请求和结果码），不往数据库里写任何额外东西。
+通用 call/post 根据命令和路径判断读写，详见 guide。
 
 配置：~/.config/platform-cli/config.json（600 权限）。选用顺序：-a 用户名、PLATFORM_TOKEN、默认账号。
 PLATFORM_API 可覆盖线上地址。退出默认账号后不会自动选用其他账号。
@@ -26,6 +28,7 @@ from __future__ import annotations
 import argparse
 import copy
 import datetime as dt
+import difflib
 import getpass
 import http.cookiejar
 import json
@@ -36,13 +39,16 @@ import tempfile
 import urllib.error
 import urllib.request
 import uuid
+from collections import Counter
 from pathlib import Path
 
+import money
 import library_cover as cover
 import library_model as model
 from library_model import CliError
 
-ROOT = Path(__file__).resolve().parents[4]
+SKILL = Path(__file__).resolve().parents[1]
+ROOT = SKILL.parent.parent.parent
 CONFIG_PATH = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'platform-cli' / 'config.json'
 STATE_DIR = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local' / 'state')) / 'platform-cli'
 PROD_API = 'https://plat.intmian.com/api'
@@ -50,7 +56,7 @@ LOCAL_API = 'http://127.0.0.1:8080'
 UA = 'platform-cli/1'
 
 READ_CMD = re.compile(r'^(get|list|search|check)', re.I)
-READ_PATH = re.compile(r'/(list|get|get_all|search|check|compute|capability|models|usage)$')
+READ_PATH = re.compile(r'/(list|get|get_all|search|check|capability|models|usage)$')
 
 
 # ---------------- 配置 ----------------
@@ -330,8 +336,9 @@ class Library:
             self.c.call('todone', 'changeLibraryScoreDetail', {**key, 'Revision': old['Revision'], 'Detail': {**detail, 'Comment': comment}})
 
 
-def summarize(task: dict) -> dict:
-    extra = model.parse_extra(task.get('Note', ''))
+def summarize(task: dict, extra=None) -> dict:
+    if extra is None:
+        extra = model.parse_extra(task.get('Note', ''))
     return {
         'id': task['ID'], 'title': task['Title'], 'category': extra.get('category', ''),
         'author': extra.get('author', ''), 'year': extra.get('year'), 'status': model.status_text(extra),
@@ -361,6 +368,11 @@ class Edit:
     def confirm(self, what: str, *more: str) -> bool:
         """more 是作品数据以外的改动（评价正文、封面等）。返回 False 就是不用往下执行。"""
         lines = model.diff_lines(self.task['Title'], self.old, self.title, self.extra) + [m for m in more if m]
+        if self.changed and not lines:
+            # 可读摘要省略了秒、ID 等细节，不能因此丢掉真实变更。
+            def raw(obj):
+                return json.dumps(obj, ensure_ascii=False, indent=2, sort_keys=True).splitlines()
+            lines = list(difflib.unified_diff(raw(self.old), raw(self.extra), n=1, lineterm=''))[2:]
         if not lines:
             print('没有变化')
             return False
@@ -396,6 +408,8 @@ def apply_fields(extra: dict, fields: dict) -> None:
             if v:
                 extra['year'] = int(v)
         elif k == 'favorite':
+            if v.lower() not in ('1', 'true', 'yes', 'y', '是', '0', 'false', 'no', 'n', '否', ''):
+                raise CliError('收藏请写 favorite=1 或 favorite=0')
             extra['isFavorite'] = v.lower() in ('1', 'true', 'yes', 'y', '是')
         else:
             extra[k] = v
@@ -403,21 +417,54 @@ def apply_fields(extra: dict, fields: dict) -> None:
 
 def lib_list(args, lib: Library) -> None:
     rows = []
-    for _, t in lib.items(args.group):
+    want = args.status
+    if want and want not in ('鸽了', '无状态'):
+        want = model.STATUS[model.parse_status(want)]
+    for g, t in lib.items(args.group):
         try:
-            s = summarize(t)
-        except CliError:
+            extra = model.parse_extra(t.get('Note', ''))
+            s = summarize(t, extra)
+        except CliError as error:
+            print(f"跳过作品 {t['ID']}：{error}", file=sys.stderr)
             continue
-        if args.status:
-            want = '鸽了' if args.status == '鸽了' else model.STATUS[model.parse_status(args.status)]
-            if not s['status'].startswith(want):
-                continue
+        s['groupId'], s['group'] = g['GroupID'], g['Title']
+        if want and not s['status'].startswith(want):
+            continue
+        if args.category is not None and s['category'] != args.category:
+            continue
+        if args.favorite and not s['favorite']:
+            continue
         if args.query:
-            hay = ' '.join(str(v) for v in (s['title'], s['author'], s['category'], model.parse_extra(t['Note']).get('remark', '')))
-            if args.query.lower() not in hay.lower():
+            hay = ' '.join(str(v) for v in (s['title'], s['author'], s['category'], extra.get('remark', '')))
+            if args.query.casefold() not in hay.casefold():
                 continue
-        rows.append(s)
-    rows.sort(key=lambda r: r['updatedAt'], reverse=True)
+        if args.lib_op == 'timeline':
+            rows.extend(model.timeline(s, extra))
+        else:
+            rows.append(s)
+    if args.lib_op == 'timeline':
+        since = model.parse_time(when(args.since))
+        until = model.parse_time(when(args.until)) if args.until else float('inf')
+        rows = [r for r in rows if since <= model.parse_time(r['time']) < until]
+        rows.sort(key=lambda r: model.parse_time(r['time']), reverse=True)
+        if args.json:
+            return out(rows)
+        for r in rows:
+            print(f"{r['id']:>6}  {r['title']} · {r['round']}  {r['event']}")
+        print(f'共 {len(rows)} 条')
+        return
+    if args.lib_op == 'stats':
+        def count(key):
+            return dict(Counter(r[key].split('（', 1)[0] if key == 'status' else r[key] for r in rows))
+        return out(dict(total=len(rows), favorites=sum(r['favorite'] for r in rows), rounds=sum(r['rounds'] for r in rows),
+                        byStatus=count('status'), byCategory=count('category'), byScore=count('score')))
+    rows.sort(key=lambda r: model.parse_time(r['updatedAt']), reverse=True)
+    if args.sort == 'default':
+        order = ['进行中', '搁置', '无状态', '等待', '已完成', '鸽了', '放弃', '归档']
+        rank = {status: i for i, status in enumerate(order)}
+        rows.sort(key=lambda r: (rank.get(r['status'].split('（')[0], len(rank)), not r['favorite']))
+    elif args.sort == 'score':
+        rows.sort(key=lambda r: model.score_sort_key(r['score']), reverse=True)
     if args.json:
         out(rows)
         return
@@ -672,7 +719,7 @@ def lib_edit(args, lib: Library) -> None:
 
 
 LIB_COMMANDS = {
-    'groups': lambda args, lib: out(lib.groups()), 'list': lib_list, 'show': lib_show, 'history': lib_history,
+    'groups': lambda args, lib: out(lib.groups()), 'list': lib_list, 'stats': lib_list, 'timeline': lib_list, 'show': lib_show, 'history': lib_history,
     'record': lib_record, 'set': lib_set, 'status': lib_status, 'score': lib_score, 'round': lib_round,
     'note': lib_note, 'note-set': lib_note, 'note-del': lib_note, 'cover': lib_cover, 'edit': lib_edit,
 }
@@ -692,11 +739,24 @@ def add_library_parser(lib, with_yes) -> None:
     round_help = '周目序号（从 1 起）、名称或 ID，默认当前周目'
 
     cmd(lib, 'groups', '列出 Library 分组', write=False)
-    sp = cmd(lib, 'list', '列出作品；-q 搜标题、作者、分类、作品备注', write=False)
-    sp.add_argument('-g', '--group', type=int)
-    sp.add_argument('-s', '--status')
-    sp.add_argument('-q', '--query')
-    sp.add_argument('--json', action='store_true')
+    for name, help_text in [('list', '作品列表'), ('stats', '按状态、分类、主评分统计作品（JSON）'),
+                            ('timeline', '全库时间线，不含私人备注及断点前的日志')]:
+        sp = cmd(lib, name, help_text, write=False)
+        sp.add_argument('-g', '--group', type=int, help='限定 Library 分组 ID')
+        sp.add_argument('-q', '--query', help='搜标题、作者、分类、作品备注')
+        sp.add_argument('--category', help='精确匹配分类')
+        sp.add_argument('--favorite', action='store_true', help='仅收藏')
+        if name != 'stats':
+            sp.add_argument('--json', action='store_true')
+        if name == 'timeline':
+            sp.set_defaults(status=None)
+            sp.add_argument('--since', help='起始时间（含）')
+            sp.add_argument('--until', help='截止时间（不含）')
+        else:
+            sp.add_argument('-s', '--status', help='当前状态，也支持鸽了、无状态')
+        if name == 'list':
+            sp.add_argument('--sort', choices=['updated', 'default', 'score'], default='updated',
+                            help='最近更新（默认）、网页默认顺序、主评分从高到低')
     sp = cmd(lib, 'show', '作品完整数据（JSON），可一次查多个', write=False)
     sp.add_argument('id', type=int, nargs='+')
     sp.add_argument('--notes', action='store_true', help='带上私人备注')
@@ -874,11 +934,16 @@ def cmd_accounts(args) -> None:
 def is_read(service_cmd: str | None, path: str) -> bool:
     if service_cmd is not None:
         return bool(READ_CMD.match(service_cmd))
-    return bool(READ_PATH.search(path))
+    path = '/' + path.lstrip('/')
+    if path == '/misc/subscription/check':
+        return False  # 巡检会刷新状态和缓存
+    return path in ('/admin/services', '/misc/money/book/export-json') or bool(READ_PATH.search(path))
 
 
 def cmd_generic(args, c: Client) -> None:
     body = read_body(args.body)
+    if args.op == 'call' and not isinstance(body, dict):
+        raise CliError('call 的请求体需要 JSON 对象')
     if args.op == 'call':
         path, read = f'/service/{args.service}/{args.cmd}', is_read(args.cmd, '')
     else:
@@ -892,8 +957,22 @@ def cmd_generic(args, c: Client) -> None:
     else:
         r = c.post(path, body)
     if not read:
-        record_write(c, path, {'request': body, 'code': r.get('code')})
+        record_write(c, path, {'request': body, 'code': r.get('code') if isinstance(r, dict) else None})
     out(r)
+    if isinstance(r, dict) and r.get('code', 0) != 0:
+        raise CliError(f"{path} 请求失败：{r.get('msg') or r['code']}")
+
+
+def guide(args):
+    path = SKILL / 'reference' / (args.topic + '.md') if args.topic else SKILL / 'SKILL.md'
+    body = path.read_text(encoding='utf-8')
+    if args.query:
+        # 接口按命令、路由或类型分段，保留命中的完整结构。
+        sections = re.split(r'(?=^#{2,3} |^- `(?:POST|GET) )', body, flags=re.M)
+        body = '\n'.join(part for part in sections if args.query.casefold() in part.casefold())
+        if not body:
+            raise CliError('没有匹配内容，去掉关键词查看全文')
+    print(body.rstrip())
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -903,6 +982,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument('-a', '--account', help='仅本次使用的线上用户名，放在子命令前')
     sub = p.add_subparsers(dest='op', required=True)
 
+    doc = sub.add_parser('guide', help='离线查看业务指南和接口')
+    doc.add_argument('topic', nargs='?', choices=sorted(f.stem for f in (SKILL / 'reference').glob('*.md')))
+    doc.add_argument('query', nargs='?', help='按关键词筛选段落')
     lg = sub.add_parser('login')
     lg.add_argument('--stdin', action='store_true', help='从标准输入读令牌')
     lg.add_argument('--base', help=f'线上 API 地址，默认 {PROD_API}')
@@ -918,6 +1000,7 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument('--yes', action='store_true', help='确认执行写操作')
         return sp
 
+    money.add_parser(sub, with_yes)
     cl = with_yes(sub.add_parser('call'))
     cl.add_argument('service')
     cl.add_argument('cmd')
@@ -933,6 +1016,9 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
     try:
+        if args.op == 'guide':
+            guide(args)
+            return 0
         if args.op in ('login', 'accounts', 'use', 'logout'):
             cmd_accounts(args)
             return 0
@@ -942,10 +1028,12 @@ def main(argv: list[str]) -> int:
             out({'env': args.env, 'base': c.base, **info})
         elif args.op in ('call', 'post'):
             cmd_generic(args, c)
+        elif args.op == 'money':
+            money.run(args, c, confirm_or_preview, record_write)
         elif args.op == 'library':
             cmd_library(args, c)
         return 0
-    except (CliError, OSError) as e:
+    except (CliError, OSError, json.JSONDecodeError) as e:
         print(f'错误：{e}', file=sys.stderr)
         return 1
 

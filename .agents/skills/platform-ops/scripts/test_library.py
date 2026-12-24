@@ -119,6 +119,35 @@ class LibraryTest(Base):
     EXAMPLE = ['穹顶守护者', '--category', '游戏', '--added', '2026-12-18 23:09+08:00', '--start', '2026-12-18 23:09+08:00',
                '--end', '2026-12-19 00:09+08:00', '-s', '放弃', '--score', '3+', '--comment', '内容空泛']
 
+    def test_whole_library(self):
+        self.cli('record', '图书', '--category', '书', '--score', '4-', '--favorite', '--yes')
+        self.cli('record', '影片', '--category', '电影', '--score', '4+', '-s', '搁置', '--reason', '太长', '--yes')
+        self.cli('record', '未评', '--yes')
+        self.assertEqual(json.loads(self.cli('stats'))['byStatus'], {'无状态': 2, '搁置': 1})
+        self.assertEqual(json.loads(self.cli('stats', '--category', '书', '--favorite'))['total'], 1)
+        self.assertEqual(json.loads(self.cli('stats', '-s', '无状态'))['total'], 2)
+        rows = json.loads(self.cli('list', '--sort', 'score', '--json'))
+        self.assertEqual([r['title'] for r in rows], ['影片', '图书', '未评'])
+        self.assertEqual(rows[0]['groupId'], GROUP['GroupID'])
+
+    def test_timeline_cutoff_and_privacy(self):
+        self.cli('record', *self.EXAMPLE, '--yes')
+        e = self.extra()
+        e['rounds'][0]['logs'].extend([dict(type=2, time=e['updatedAt'], comment='私人'),
+                                       dict(type=3, time=e['updatedAt'])])
+        self.c.tasks[1]['Note'] = model.dump_extra(e)
+        self.c.fail.update(['getLibraryNotes', 'getLibraryScoreDetail'])
+        rows = self.cli('timeline', '--json', '--since', e['updatedAt'])
+        self.assertNotIn('私人', rows)
+        self.assertNotIn('内容空泛', rows)
+        self.assertEqual([r['type'] for r in json.loads(rows)], [0, 1])
+        self.assertEqual(json.loads(self.cli('timeline', '--json', '--until', e['updatedAt'])), [])
+
+    def test_change_seconds_within_minute(self):
+        self.cli('record', '作品', '--added', '2026-01-01', '--yes')
+        self.cli('round', 'set', 1, 1, '--start', '2026-01-01 00:00:30', '--yes')
+        self.assertEqual(self.extra()['rounds'][0]['startTime'], T('2026-01-01 00:00:30'))
+
     def test_record_new(self):
         self.assertIn('预览，未执行', self.cli('record', *self.EXAMPLE))
         self.assertEqual(self.c.tasks, {})
