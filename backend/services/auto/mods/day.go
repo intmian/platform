@@ -2,6 +2,7 @@ package mods
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand"
@@ -32,13 +33,13 @@ var GDay *Day
 
 // DayReport 用于存储一天的日报.
 type DayReport struct {
-	Weather      spider.WeatherReturn
-	WeatherIndex spider.IndexReturn
+	Weather      reportWeather
+	WeatherIndex json.RawMessage `json:",omitempty"` // 仅透传旧日报的生活指数。
 	// Summary 仅在旧日报和摘要生成失败时有值，新日报成功时只写 Digest。
-	Summary      string     `json:",omitempty"`
-	Digest       *DayDigest `json:"digest,omitempty"`
-	BbcNews      []spider.BBCRssItem
-	NytNews      []spider.NYTimesRssItem
+	Summary string     `json:",omitempty"`
+	Digest  *DayDigest `json:"digest,omitempty"`
+	BbcNews []spider.BBCRssItem
+	NytNews []spider.NYTimesRssItem
 	// KeywordNews 是关注关键词的联网搜索结果（模型 web_search）。
 	KeywordNews []KeywordNewsGroup
 	// GoogleNews 是改用模型搜索之前的 Google News RSS 结果，只在旧日报里有，不再写入。
@@ -108,8 +109,8 @@ func getWholeReport(c *http.Client, keywords []string) (*WholeReport, error) {
 	return report, err
 }
 
-// GetDayReport 抓取 BBC、NYT 和天气。关注关键词的联网搜索在 GenerateDayReport 里单独做，不参与这里的整体重试。
-func GetDayReport(c *http.Client, city, weatherKey string) (*DayReport, error) {
+// 只有两路 RSS 参与整体重试。
+func getDayNews(c *http.Client) (*DayReport, error) {
 	report := &DayReport{}
 	lastDay := time.Now().AddDate(0, 0, -1)
 	bbcNews, err1 := spider.GetBBCRssWithDay(lastDay, c)
@@ -117,15 +118,9 @@ func GetDayReport(c *http.Client, city, weatherKey string) (*DayReport, error) {
 	nytNews, err2 := spider.GetNYTimesRssWithDay(lastDay, c)
 	report.NytNews = nytNews
 
-	// 读取天气
-	weather, err4 := spider.QueryTodayWeather(weatherKey, city)
-	report.Weather = weather
-	weatherIndex, err5 := spider.QueryTodayIndex(weatherKey, city)
-	report.WeatherIndex = weatherIndex
-
-	err := errors.Join(err1, err2, err4, err5)
+	err := errors.Join(err1, err2)
 	if err != nil {
-		tool.GLog.WarningErr("Day", errors.Join(errors.New("func GetDayReport() GetDayReport error"), err))
+		tool.GLog.WarningErr("Day", errors.Join(errors.New("getDayNews error"), err))
 	}
 	return report, err
 }
@@ -140,10 +135,9 @@ func (d *Day) Init() {
 	//	"kindle",
 	//}, xstorage.ValueTypeSliceString))
 	err1 := setting.GSetting.SetDefault(xstorage.Join("auto", "news", "keys"), xstorage.ToUnit([]string{"need input"}, xstorage.ValueTypeSliceString))
-	err2 := setting.GSetting.SetDefault(xstorage.Join("qweather", "key"), xstorage.ToUnit[string]("need input", xstorage.ValueTypeString))
-	err3 := setting.GSetting.SetDefault(xstorage.Join("auto", "weather", "city"), xstorage.ToUnit[string]("杭州", xstorage.ValueTypeString))
-	err4 := initReportShareSecret()
-	err := misc.JoinErr(err1, err2, err3, err4)
+	err2 := setting.GSetting.SetDefault(xstorage.Join("auto", "weather", "city"), xstorage.ToUnit[string]("杭州", xstorage.ValueTypeString))
+	err3 := initReportShareSecret()
+	err := misc.JoinErr(err1, err2, err3)
 	if err != nil {
 		tool.GLog.WarningErr("auto.Day", errors.Join(errors.New("func Init() GetAndSetDefault error"), err))
 	}
@@ -176,23 +170,6 @@ func (d *Day) GenerateDayReport() (*DayReport, error) {
 	if keys == nil || len(keys) == 0 {
 		return nil, errors.New("auto.news.keys is empty")
 	}
-	cityV, err := setting.GSetting.Get("auto.weather.city")
-	if err != nil {
-		tool.GLog.WarningErr("WEATHER", errors.Join(errors.New("func GenerateDayReport() Get auto.weather.city error"), err))
-		return nil, errors.Join(errors.New("func GenerateDayReport() Get auto.weather.city error"), err)
-	}
-	city := xstorage.ToBase[string](cityV)
-	keyV, err := setting.GSetting.Get("qweather.key")
-	if keyV == nil {
-		tool.GLog.Warning("WEATHER", "qweather.key not exist")
-		return nil, errors.New("qweather.key not exist")
-	}
-	if err != nil {
-		tool.GLog.WarningErr("WEATHER", errors.Join(errors.New("func GenerateDayReport() Get qweather.key error"), err))
-		return nil, errors.Join(errors.New("func GenerateDayReport() Get qweather.key error"), err)
-	}
-	weatherKey := xstorage.ToBase[string](keyV)
-
 	// 如果是debug就使用代理
 	var client *http.Client
 	if setting.GBaseSetting.Debug {
@@ -210,18 +187,22 @@ func (d *Day) GenerateDayReport() (*DayReport, error) {
 
 	var report *DayReport
 	for i := 0; i < 3; i++ {
-		report, err = GetDayReport(client, city, weatherKey)
+		report, err = getDayNews(client)
 		if err == nil {
 			break
 		}
-		tool.GLog.WarningErr("auto.Day", errors.Join(errors.New("func GenerateDayReport() GetDayReport error, retrying..."), err))
+		tool.GLog.WarningErr("auto.Day", errors.Join(errors.New("func GenerateDayReport() getDayNews error, retrying..."), err))
 	}
 	if err != nil {
-		return nil, errors.Join(errors.New("func GenerateDayReport() GetDayReport error"), err)
+		return nil, errors.Join(errors.New("func GenerateDayReport() getDayNews error"), err)
 	}
 	if report == nil {
-		return nil, errors.New("func GenerateDayReport() GetDayReport return nil")
+		return nil, errors.New("func GenerateDayReport() getDayNews return nil")
 	}
+
+	// 天气与关键词同时获取，不让天气服务故障中断日报。
+	weather := make(chan reportWeather, 1)
+	go func() { weather <- loadReportWeather() }()
 
 	// 关注关键词：每个词一次联网搜索，失败只影响该词
 	report.KeywordNews = d.searchKeywordNewsForReport(keys, time.Now())
@@ -243,6 +224,7 @@ func (d *Day) GenerateDayReport() (*DayReport, error) {
 	if err != nil {
 		tool.GLog.WarningErr("auto.Day", errors.Join(errors.New("func GenerateDayReport() translate error"), err))
 	}
+	report.Weather = <-weather
 	// 3. 生成摘要
 	err = summary(report)
 	if err != nil {

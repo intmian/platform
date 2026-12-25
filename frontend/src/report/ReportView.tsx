@@ -9,10 +9,7 @@ import {cleanRssText, ReportSources, resolveSourceRefs, rssField} from "./source
 // 一天日报的正文，从上到下：天气一行 → 概览 → 今日重点 → 关注 → 原始新闻（折叠）。
 // 每一条都是"先看一句话，点开再看来源"，手机上一屏能扫完重点和关键词。
 
-export type ReportData = Omit<DayReport, "Weather" | "WeatherIndex"> & {
-    Weather?: DayReport["Weather"];
-    WeatherIndex?: DayReport["WeatherIndex"];
-};
+export type ReportData = DayReport;
 
 export function DayView({report}: { report: ReportData }) {
     const keywordNews = keywordNewsOf(report);
@@ -50,20 +47,56 @@ function Section({title, count, children}: { title: string; count?: number; chil
 
 // ---------- 天气 ----------
 
+// Open-Meteo us_aqi，对应 AirNow 的六档，按日报生成时的数值展示。
+function airQuality(aqi: number) {
+    if (aqi <= 50) return {label: "良好", color: "#16a34a"};
+    if (aqi <= 100) return {label: "中等", color: "#eab308"};
+    if (aqi <= 150) return {label: "对敏感人群不健康", color: "#f97316"};
+    if (aqi <= 200) return {label: "不健康", color: "#dc2626"};
+    if (aqi <= 300) return {label: "非常不健康", color: "#9333a8"};
+    return {label: "危险", color: "#7e0023"};
+}
+
 function WeatherStrip({report}: { report: ReportData }) {
     const [open, setOpen] = useState(false);
     const today = report.Weather?.daily?.[0];
     if (!today) return null;
+    const {city, aqi} = report.Weather || {};
+    const tips = report.digest?.weatherTips || [];
     const indices = report.WeatherIndex?.daily || [];
-    const text = today.textDay === today.textNight ? today.textDay : `${today.textDay}转${today.textNight}`;
+    const expandable = tips.length > 0 || indices.length > 0;
+    const text = !today.textNight || today.textDay === today.textNight
+        ? today.textDay : [today.textDay, today.textNight].filter(Boolean).join("转");
+    const air = aqi != null && aqi >= 0 ? airQuality(aqi) : null;
+    const extra = [
+        today.windScaleDay && `${today.windDirDay || ""}${today.windScaleDay}级`,
+        today.humidity && `湿度${today.humidity}%`,
+    ].filter(Boolean).join(" · ");
 
     return <div className="rp-weather">
-        <button className="rp-weather-line" onClick={() => setOpen(!open)} disabled={indices.length === 0}>
-            <span className="rp-weather-main">{text} {today.tempMin}–{today.tempMax}°C</span>
-            <span className="rp-weather-sub">{today.windDirDay}{today.windScaleDay}级 · 湿度{today.humidity}%</span>
-            {indices.length > 0 && <DownOutlined className={`rp-chevron ${open ? "rp-chevron-open" : ""}`}/>}
+        <button className="rp-weather-line" onClick={() => setOpen(!open)} disabled={!expandable}
+                aria-expanded={expandable ? open : undefined}>
+            <span className="rp-weather-summary">
+                <span className="rp-weather-main">{city && `${city} · `}{text} {today.tempMin}–{today.tempMax}°C</span>
+                {air && <span className="rp-weather-sub rp-weather-air">
+                    <span className="rp-air-dot" style={{backgroundColor: air.color}}/>
+                    AQI {aqi} {air.label}
+                </span>}
+                {extra && <span className="rp-weather-sub">{extra}</span>}
+            </span>
+            {expandable && <DownOutlined className={`rp-chevron ${open ? "rp-chevron-open" : ""}`}/>}
         </button>
-        {open && <ul className="rp-weather-index">
+        {open && tips.length > 0 && <dl className="rp-weather-tips">
+            {tips.map(tip => <div key={tip.name}>
+                <dt>{tip.name}</dt>
+                <dd>{tip.text}</dd>
+            </div>)}
+        </dl>}
+        {city && (open || !expandable) && <div className="rp-weather-source">
+            <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">Open-Meteo</a>
+            {aqi != null && " · CAMS"}
+        </div>}
+        {open && indices.length > 0 && <ul className="rp-weather-index">
             {indices.map(item => <li key={item.name}>
                 <span className="rp-weather-index-name">{item.name.replace(/指数$/, "")}</span>
                 <span className={`rp-level rp-level-${Math.min(Number(item.level) || 1, 4)}`}>{item.category}</span>

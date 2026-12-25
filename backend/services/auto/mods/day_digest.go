@@ -9,7 +9,13 @@ import (
 	"github.com/intmian/mian_go_lib/tool/misc"
 )
 
+type weatherTip struct {
+	Name string `json:"name"`
+	Text string `json:"text"`
+}
+
 type DayDigest struct {
+	WeatherTips   []weatherTip     `json:"weatherTips,omitempty"`
 	PushBrief     DailyPushBrief   `json:"pushBrief"`
 	Overview      string           `json:"overview"`
 	ImportantNews []DigestItem     `json:"importantNews"`
@@ -20,7 +26,7 @@ type DayDigest struct {
 
 type DailyPushBrief struct {
 	WeatherLine string `json:"weatherLine"`
-	// Outfit 是 AI 根据天气写的穿衣建议，接在天气行后面；为空时退回按规则生成的问候。
+	// 沿用旧日报的 outfit 字段，放今天最值得提醒的一句话。
 	Outfit   string `json:"outfit"`
 	Overview string `json:"overview"`
 	// ImportantNews 推送已不再展示，新日报不再填写；旧日报里的数据前端仍会读。
@@ -226,6 +232,12 @@ func buildDailyPushMarkdown(report *DayReport, reportLink string) string {
 	}
 
 	// 空一行把链接和上面的列表隔开（列表后面直接跟文字会被当成列表的延续）
+	if report.Weather.City != "" {
+		reportLink += " · [Open-Meteo](https://open-meteo.com/)"
+		if report.Weather.AQI != nil {
+			reportLink += " · CAMS"
+		}
+	}
 	md.AddMd("\n" + reportLink + "\n")
 	return md.ToStr()
 }

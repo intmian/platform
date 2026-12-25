@@ -83,10 +83,8 @@
 .rp-weather-line {
     width: 100%;
     display: flex;
-    align-items: baseline;
-    flex-wrap: wrap;
-    column-gap: 10px;
-    row-gap: 2px;
+    align-items: center;
+    gap: 8px;
     padding: 10px 14px;
     border: 0;
     border-radius: 12px;
@@ -101,6 +99,26 @@
     cursor: default;
 }
 
+.rp-weather-summary {
+    display: flex;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+}
+
+.rp-weather-air {
+    white-space: nowrap;
+}
+
+.rp-air-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 5px;
+    border-radius: 50%;
+    vertical-align: 1px;
+}
+
 .rp-weather-main {
     font-size: 15px;
     font-weight: 600;
@@ -113,7 +131,45 @@
 
 .rp-weather-line .rp-chevron {
     margin-left: auto;
-    align-self: center;
+    flex: none;
+}
+
+.rp-weather-tips {
+    margin: 4px 14px 0;
+    font-size: 14px;
+    line-height: 1.6;
+}
+
+.rp-weather-tips > div {
+    display: flex;
+    gap: 16px;
+    padding: 8px 0;
+}
+
+.rp-weather-tips > div + div {
+    border-top: 1px solid var(--pf-border-2);
+}
+
+.rp-weather-tips dt {
+    flex: none;
+    font-weight: 600;
+    color: var(--pf-text);
+}
+
+.rp-weather-tips dd {
+    margin: 0;
+    color: var(--pf-text-2);
+}
+
+.rp-weather-source {
+    text-align: right;
+    margin: 4px 14px 0;
+    font-size: 12px;
+    color: var(--pf-text-3);
+}
+
+.rp-weather-source a {
+    color: inherit;
 }
 
 .rp-weather-index {

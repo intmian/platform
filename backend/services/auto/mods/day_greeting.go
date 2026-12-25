@@ -8,7 +8,7 @@ import (
 )
 
 // 日报开头的问候：卡片标题"日安～ 11月24日 周二 ☀️"，天气行后面跟一句贴心话。
-// 天气行后面的那句话优先用摘要 AI 顺带写的穿衣建议（DailyPushBrief.Outfit），
+// 天气行后面的那句话优先用摘要 AI 顺带写的天气提醒（DailyPushBrief.Outfit），
 // 这里的规则只在 AI 没给时兜底。
 
 var weekdayNames = []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}

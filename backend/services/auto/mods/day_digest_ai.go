@@ -19,14 +19,11 @@ type dayDigestPromptInput struct {
 	NYT     []digestPromptNews   `json:"nyt"`
 }
 
-// digestPromptWeather 是给 AI 写穿衣建议用的当天天气，只挑和穿衣有关的字段。
 type digestPromptWeather struct {
-	TextDay   string `json:"textDay"`
-	TextNight string `json:"textNight"`
-	TempMin   string `json:"tempMin"`
-	TempMax   string `json:"tempMax"`
-	Wind      string `json:"wind,omitempty"`
-	Humidity  string `json:"humidity,omitempty"`
+	weatherDay
+	Date  string         `json:"date,omitempty"`
+	Hours []weatherHour  `json:"hours,omitempty"`
+	Trend []weatherTrend `json:"trend,omitempty"`
 }
 
 type digestPromptNews struct {
@@ -36,11 +33,11 @@ type digestPromptNews struct {
 }
 
 // dayDigestAIOutput 是让 AI 返回的最小结构，解析后再展开成 DayDigest。
-// 概要只有一份，推送和页面共用；天气行由代码填，穿衣建议由 AI 根据天气写。
+// 概要只有一份，推送和页面共用；天气行由代码填，天气建议和新闻共用一次调用。
 type dayDigestAIOutput struct {
-	Overview string            `json:"overview"`
-	Outfit   string            `json:"outfit"`
-	News     []dayDigestAINews `json:"news"`
+	Overview    string            `json:"overview"`
+	WeatherTips json.RawMessage   `json:"weatherTips"`
+	News        []dayDigestAINews `json:"news"`
 }
 
 type dayDigestAINews struct {
@@ -56,18 +53,8 @@ func buildDayDigestPromptInput(report *DayReport) dayDigestPromptInput {
 	}
 
 	if len(report.Weather.Daily) > 0 {
-		w := report.Weather.Daily[0]
-		weather := &digestPromptWeather{
-			TextDay:   w.TextDay,
-			TextNight: w.TextNight,
-			TempMin:   w.TempMin,
-			TempMax:   w.TempMax,
-			Humidity:  w.Humidity,
-		}
-		if w.WindScaleDay != "" {
-			weather.Wind = w.WindDirDay + w.WindScaleDay + "级"
-		}
-		input.Weather = weather
+		w := report.Weather
+		input.Weather = &digestPromptWeather{weatherDay: w.Daily[0], Date: w.date, Hours: w.hours, Trend: w.trend}
 	}
 
 	input.BBC = make([]digestPromptNews, 0, len(report.BbcNews))
@@ -98,12 +85,18 @@ func buildDayDigestWeatherLine(report *DayReport) string {
 
 	weather := report.Weather.Daily[0]
 	textDay := strings.TrimSpace(weather.TextDay)
+	if report.Weather.City != "" && weather.TextNight != "" && weather.TextNight != textDay && textDay != "" {
+		textDay += "转" + weather.TextNight
+	}
 	tempMin := strings.TrimSpace(weather.TempMin)
 	tempMax := strings.TrimSpace(weather.TempMax)
 	if textDay == "" && tempMin == "" && tempMax == "" {
 		return ""
 	}
 	if textDay != "" && tempMin != "" && tempMax != "" {
+		if report.Weather.City != "" {
+			return fmt.Sprintf("%s · %s，%s～%s℃", report.Weather.City, textDay, tempMin, tempMax)
+		}
 		return fmt.Sprintf("%s，%s-%s℃", textDay, tempMin, tempMax)
 	}
 	if textDay != "" {
@@ -124,7 +117,7 @@ func buildDayDigestPrompt(input dayDigestPromptInput) string {
 	return `你是中文新闻编辑，把下面的外媒新闻整理成给中国读者看的今日要闻，读者在手机上看。
 
 只返回一个 JSON 对象，不要代码块或解释：
-{"overview":"string","outfit":"string","news":[{"title":"string","summary":"string","refs":["bbc:0"]}]}
+{"overview":"string","weatherTips":{"提醒":"","穿衣":"","通勤":"","户外":"","防晒":"","空气":"","趋势":"","空调":""},"news":[{"title":"string","summary":"string","refs":["bbc:0"]}]}
 
 overview（今日概览，放在推送里）：
 读者靠这一段扫一眼今天有哪些要紧新闻，感兴趣的再点进日报细看。所以要有筛选：挑出最重要的 5-7 件事，按重要性排，不重要的不写。300-400 字，可以分几段。每件事用一两句讲清楚，必要时补半句背景。用自然的中文来写，读起来轻松一点，不要像翻译稿。不要出现媒体名。最要紧的放最前面：有人员伤亡的、战争和安全相关的、和中国直接相关的优先；评论和分析文章不算要闻。
@@ -132,8 +125,10 @@ overview（今日概览，放在推送里）：
 news（重要新闻，在日报页里显示）：
 6-10 条，按重要性排。title 不超过 18 字；summary 60-100 字，补充概览里没有的细节，不要重复概览的句子，同样用自然的中文写。refs 写这条依据的输入 ref（bbc:n 或 nyt:n）。
 
-outfit：
-读者是 28 岁男性，根据 weather 给一句不超过 20 字的穿衣建议，口语化。没有 weather 时返回空字符串。
+weatherTips 只根据 weather 写，和新闻分开。没有 weather 就返回空对象。每项一句自然的短话，最多 36 字，写具体时间和有用的建议，不重复标题、标准、来源或免责声明。不要假定年龄、性别、交通方式。
+hours 为当天逐小时数据，温度和体感单位为℃，precipPct 是降水概率，humidity 是相对湿度百分比，windKmh 是风速，uv 为紫外线指数，aqi 为美国 AQI。以早上 6 点之后为主，别把凌晨的雨算到白天。数据缺失的项目留空，不要猜。
+穿衣考虑体感和温差。通勤比较早晚高峰的雨、雪、风、雾。户外结合天气和空气给出合适时段。防晒按紫外线峰值和时段建议。空气看 AQI 的变化，给出通风或活动建议。趋势用 trend 对比 date 当天、昨天和未来两天的变化。空调结合温湿度给出制冷、制热、除湿或自然通风建议。
+提醒用于飞书，只挑最重要的一两件事，优先明显影响出行的天气，限 26 字，不重复天气概况。
 
 不要写"报道称""据称""被描述为"这类交代来源的话。
 只有姓的人要写清身份，说明他是做什么的。
@@ -172,6 +167,39 @@ func parseAndValidateDayDigest(report *DayReport, raw string) (*DayDigest, error
 	return validateDayDigest(report, expandDayDigest(report, out))
 }
 
+// 天气建议单独解析，缺项或类型错误不触发新闻摘要重试。
+func parseWeatherTips(w reportWeather, raw json.RawMessage) (string, []weatherTip) {
+	if len(w.Daily) == 0 {
+		return "", nil
+	}
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(raw, &fields) != nil {
+		return "", nil
+	}
+	read := func(key string) string {
+		var text string
+		if json.Unmarshal(fields[key], &text) != nil {
+			return ""
+		}
+		return strings.TrimSpace(text)
+	}
+	var hasUV, hasAir bool
+	for _, h := range w.hours {
+		hasUV = hasUV || h.UV != nil
+		hasAir = hasAir || h.AQI != nil
+	}
+	var tips []weatherTip
+	for _, name := range []string{"穿衣", "通勤", "户外", "防晒", "空气", "趋势", "空调"} {
+		if (name == "防晒" && !hasUV) || (name == "空气" && !hasAir) || (name == "趋势" && len(w.trend) < 2) {
+			continue
+		}
+		if text := read(name); text != "" {
+			tips = append(tips, weatherTip{Name: name, Text: text})
+		}
+	}
+	return read("提醒"), tips
+}
+
 // expandDayDigest 把 AI 的最小输出展开成页面和推送用的 DayDigest。
 func expandDayDigest(report *DayReport, out dayDigestAIOutput) *DayDigest {
 	news := make([]DigestItem, 0, len(out.News))
@@ -180,12 +208,14 @@ func expandDayDigest(report *DayReport, out dayDigestAIOutput) *DayDigest {
 	}
 	news = normalizeDigestItems(report, news)
 	overview := normalizeOverviewParagraphs(out.Overview)
+	reminder, tips := parseWeatherTips(report.Weather, out.WeatherTips)
 
 	// 推送只放概览和关键词，重要新闻只在完整日报页里看。
 	return &DayDigest{
+		WeatherTips: tips,
 		PushBrief: DailyPushBrief{
 			WeatherLine: buildDayDigestWeatherLine(report),
-			Outfit:      strings.TrimSpace(out.Outfit),
+			Outfit:      reminder,
 			Overview:    overview,
 		},
 		Overview:      overview,
