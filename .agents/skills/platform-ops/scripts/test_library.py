@@ -130,6 +130,34 @@ class LibraryTest(Base):
         self.assertEqual([r['title'] for r in rows], ['影片', '图书', '未评'])
         self.assertEqual(rows[0]['groupId'], GROUP['GroupID'])
 
+    def test_sensitive_queries(self):
+        self.cli('record', '普通作品', '--yes')
+        self.cli('record', '敏感作品', '--sensitive', '--yes')
+        for flags, ids in [((), {1}), (('--include-sensitive',), {1, 2}), (('--only-sensitive',), {2})]:
+            for cmd in ('list', 'timeline'):
+                rows = json.loads(self.cli(cmd, '-q', '作品', '--json', *flags))
+                self.assertEqual({r['id'] for r in rows}, ids)
+            self.assertEqual(json.loads(self.cli('stats', *flags))['total'], len(ids))
+        self.assertEqual(json.loads(self.cli('list', '-q', '敏感', '--json')), [])
+        self.assertTrue(json.loads(self.cli('show', 2))['summary']['sensitive'])
+        self.assertIn('已有同名作品', self.cli('record', '敏感作品', code=1))
+
+    def test_sensitive_edits(self):
+        self.assertIn('敏感：是', self.cli('record', '作品', '--sensitive'))
+        self.cli('record', '作品', '--yes')
+        before = self.extra()
+        self.assertIn('+敏感：是', self.cli('set', 1, 'sensitive=1'))
+        self.assertEqual(self.extra(), before)
+        self.cli('set', 1, 'sensitive=1', '--yes')
+        self.assertEqual(self.extra(), {**before, 'isSensitive': True})
+        self.cli('record', '--id', 1, '--author', '作者', '--yes')
+        self.assertTrue(self.extra()['isSensitive'])
+        self.cli('set', 1, 'sensitive=0', '--yes')
+        self.assertFalse(self.extra()['isSensitive'])
+        self.assertEqual(self.extra()['updatedAt'], before['updatedAt'])
+        self.cli('set', 1, 'sensitive=invalid', '--yes', code=1)
+        self.assertFalse(self.extra()['isSensitive'])
+
     def test_timeline_cutoff_and_privacy(self):
         self.cli('record', *self.EXAMPLE, '--yes')
         e = self.extra()

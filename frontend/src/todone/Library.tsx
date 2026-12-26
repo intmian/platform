@@ -96,7 +96,7 @@ const {Text, Paragraph, Title} = Typography;
 // 排序选项
 type SortOption = 'default' | 'index' | 'createdAt' | 'updatedAt' | 'title' | 'score';
 type StatusFilterOption = LibraryItemStatus | 'none' | typeof LIBRARY_WAIT_EXPIRED_FILTER;
-type DisplayOptionKey = 'showScore' | 'showCategory';
+type DisplayOptionKey = 'showScore' | 'showCategory' | 'showSensitive';
 
 interface LibraryUrlState {
     category: string;
@@ -125,6 +125,7 @@ const DEFAULT_STATUS_FILTER_OPTIONS: StatusFilterOption[] = [
 const DEFAULT_DISPLAY_OPTIONS: Record<DisplayOptionKey, boolean> = {
     showScore: true,
     showCategory: true,
+    showSensitive: false,
 };
 const SORT_OPTIONS: SortOption[] = ['default', 'index', 'createdAt', 'updatedAt', 'title', 'score'];
 const URL_STATE_PARAM_KEYS = {
@@ -294,6 +295,15 @@ function getStatusTextColor(bg: string): string {
     }
     const brightness = (r * 299 + g * 587 + b * 114) / 1000;
     return brightness >= 160 ? '#1f1f1f' : '#ffffff';
+}
+
+function countCategories(items: LibraryItemWithDerived[]) {
+    const counts = new Map<string, number>();
+    for (const item of items) {
+        const category = item.normalizedCategory;
+        counts.set(category, (counts.get(category) || 0) + 1);
+    }
+    return counts;
 }
 
 function getItemDerivedMeta(item: LibraryItemFull): LibraryDerivedMeta {
@@ -621,7 +631,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
     const [cardMenuItem, setCardMenuItem] = useState<LibraryItemFull | null>(null);
     
     // 显示选项
-    const [showDisplayOptions, setShowDisplayOptions] = useState(false);
+    const [mobileMenu, setMobileMenu] = useState<'closed' | 'more' | 'display'>('closed');
     const [displayOptions, setDisplayOptions] = useState(DEFAULT_DISPLAY_OPTIONS);
     const [waitExpiredTick, setWaitExpiredTick] = useState(0);
     const listPerfRef = useRef({filterComputeMs: 0, filterComputeDoneAt: 0});
@@ -742,6 +752,14 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
             };
         });
     }, [tasks, waitExpiredTick]);
+
+    // 只限制日常浏览和时间线。搜索、详情直达和分类管理仍访问完整作品库。
+    const browseItems = useMemo(() => (
+        displayOptions.showSensitive ? allItems : allItems.filter(item => !item.extra.isSensitive)
+    ), [allItems, displayOptions.showSensitive]);
+    const timelineItems = useMemo(() => (
+        browseItems.filter(item => item.derived.statusSnapshot.status !== LibraryItemStatus.ARCHIVED)
+    ), [browseItems]);
 
     const taskById = useMemo(() => {
         const result = new Map<number, PTask>();
@@ -880,19 +898,12 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
         return Array.from(categorySet).sort((a, b) => a.localeCompare(b, 'zh-CN'));
     }, [allItems]);
 
-    // 每个分类的条目数量
-    const categoryCount: Map<string, number> = useMemo(() => {
-        const countMap = new Map<string, number>();
-        allItems.forEach(item => {
-            const cat = item.normalizedCategory || '未分类';
-            countMap.set(cat, (countMap.get(cat) || 0) + 1);
-        });
-        return countMap;
-    }, [allItems]);
+    const categoryCount = useMemo(() => countCategories(allItems), [allItems]);
+    const browseCount = useMemo(() => countCategories(browseItems), [browseItems]);
 
     const todoReasonOptions: string[] = useMemo(() => {
         const reasonSet = new Set<string>();
-        allItems.forEach(item => {
+        browseItems.forEach(item => {
             if (item.derived.statusSnapshot.status === LibraryItemStatus.TODO) {
                 const reason = item.derived.statusSnapshot.todoReason;
                 if (reason) {
@@ -901,7 +912,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
             }
         });
         return Array.from(reasonSet).sort((a, b) => a.localeCompare(b, 'zh-CN'));
-    }, [allItems]);
+    }, [browseItems]);
 
     const statusFilterSummary = useMemo(() => {
         if (selectedStatuses.length === 0) {
@@ -966,11 +977,12 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
     const filteredItems = useMemo(() => {
         const computeStart = performance.now();
         const search = searchText.trim().toLowerCase();
-        let result = [...allItems];
+        let result: LibraryItemWithDerived[];
 
         if (search) {
-            result = result.filter(item => item.searchIndex.includes(search));
+            result = allItems.filter(item => item.searchIndex.includes(search));
         } else {
+            result = [...browseItems];
             if (selectedCategory !== 'all') {
                 if (selectedCategory === '_uncategorized_') {
                     result = result.filter(item => !item.normalizedCategory);
@@ -1015,7 +1027,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
         listPerfRef.current.filterComputeMs = performance.now() - computeStart;
         listPerfRef.current.filterComputeDoneAt = performance.now();
         return result;
-    }, [allItems, selectedCategory, selectedStatuses, getItemStatusForFilter, todoReasonFilter, searchText, sortBy, compareByDefaultSort]);
+    }, [allItems, browseItems, selectedCategory, selectedStatuses, getItemStatusForFilter, todoReasonFilter, searchText, sortBy, compareByDefaultSort]);
 
     useEffect(() => {
         if (!import.meta.env.DEV) {
@@ -1123,6 +1135,10 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
         handleSaveItem(newItem);
     }, [handleSaveItem]);
 
+    const handleToggleSensitive = (item: LibraryItemFull) => {
+        void handleSaveItem({...item, extra: {...item.extra, isSensitive: !item.extra.isSensitive}});
+    };
+
     const handleConfirmStatusReason = useCallback(() => {
         if (!pendingStatusItem || pendingStatus === null) return;
         const reason = statusReasonInput.trim();
@@ -1228,6 +1244,12 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
             return;
         }
 
+        if (key === 'sensitive') {
+            handleToggleSensitive(item);
+            setCardMenuVisible(false);
+            return;
+        }
+
         if (key === 'delete') {
             Modal.confirm({
                 title: '确认删除',
@@ -1273,6 +1295,10 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
             {
                 key: 'favorite',
                 label: item.extra.isFavorite ? '取消收藏' : '收藏',
+            },
+            {
+                key: 'sensitive',
+                label: item.extra.isSensitive ? '取消敏感标记' : '标为敏感',
             },
             {
                 key: 'refresh',
@@ -1326,6 +1352,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                 : undefined;
             extra.remark = values.remark?.trim() || '';
             extra.category = values.category?.trim() || '';
+            extra.isSensitive = !!values.isSensitive;
             // 如果输入了等待原因，直接设置为 todo 并记录原因
             const inputReason = values.todoReason?.trim() || '';
             if (inputReason) {
@@ -1654,7 +1681,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
     // 显示选项面板
     const displayOptionsContent = (
         <div style={{width: 180}}>
-            <div style={{marginBottom: 8, fontWeight: 500}}>卡片显示选项</div>
+            <div style={{marginBottom: 8, fontWeight: 500}}>显示选项</div>
             <Space direction="vertical" size={4}>
                 <Checkbox
                     checked={displayOptions.showScore}
@@ -1669,6 +1696,13 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                     显示分类
                 </Checkbox>
             </Space>
+            <Divider style={{margin: '10px 0'}}/>
+            <Checkbox
+                checked={displayOptions.showSensitive}
+                onChange={(e) => setDisplayOptions({...displayOptions, showSensitive: e.target.checked})}
+            >
+                显示敏感作品
+            </Checkbox>
         </div>
     );
 
@@ -1714,13 +1748,24 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                             <Dropdown
                                 trigger={['click']}
                                 placement="bottomLeft"
+                                open={mobileMenu !== 'closed'}
+                                onOpenChange={(open, info) => {
+                                    // 点“显示”后保留菜单，让下方的选项可以继续勾选。
+                                    if (info.source === 'trigger') setMobileMenu(open ? 'more' : 'closed');
+                                }}
                                 menu={{
+                                    style: {boxShadow: 'none'},
                                     items: [
                                         {key: 'display', icon: <EyeOutlined/>, label: '显示'},
                                         {key: 'timeline', icon: <ClockCircleOutlined/>, label: '时间线'},
                                         {key: 'category', icon: <SettingOutlined/>, label: '分类管理'},
                                     ],
                                     onClick: ({key}) => {
+                                        if (key === 'display') {
+                                            setMobileMenu(mobileMenu === 'display' ? 'more' : 'display');
+                                            return;
+                                        }
+                                        setMobileMenu('closed');
                                         if (key === 'timeline') {
                                             setShowTimeline(true);
                                             return;
@@ -1729,26 +1774,18 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                                             setShowCategoryManager(true);
                                             return;
                                         }
-                                        if (key === 'display') {
-                                            setShowDisplayOptions(true);
-                                        }
                                     },
                                 }}
                                 dropdownRender={(menuNode) => (
-                                    <>
+                                    <div style={{background: 'var(--pf-bg-elevated)', borderRadius: 8, boxShadow: 'var(--pf-shadow)'}}>
                                         {menuNode}
-                                        {showDisplayOptions ? (
-                                            <div style={{padding: 8, borderTop: '1px solid var(--pf-border-2)'}}>
+                                        {mobileMenu === 'display' ? (
+                                            <div style={{padding: 12, borderTop: '1px solid var(--pf-border-2)'}}>
                                                 {displayOptionsContent}
                                             </div>
                                         ) : null}
-                                    </>
+                                    </div>
                                 )}
-                                onOpenChange={(open) => {
-                                    if (!open) {
-                                        setShowDisplayOptions(false);
-                                    }
-                                }}
                             >
                                 <Button className="library-toolbar-btn">更多</Button>
                             </Dropdown>
@@ -1817,14 +1854,14 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                     onChange={setSelectedCategory}
                     style={{width: isMobile ? 'calc(50% - 4px)' : 140}}
                     options={[
-                        {value: 'all', label: `全部分类 (${allItems.length})`},
-                        ...categories.map(cat => ({
+                        {value: 'all', label: `全部分类 (${browseItems.length})`},
+                        ...categories.filter(cat => browseCount.has(cat) || cat === selectedCategory).map(cat => ({
                             value: cat, 
-                            label: `${cat} (${categoryCount.get(cat) || 0})`
+                            label: `${cat} (${browseCount.get(cat) || 0})`
                         })),
-                        ...(categoryCount.has('未分类') ? [{
+                        ...(browseCount.has('') || selectedCategory === '_uncategorized_' ? [{
                             value: '_uncategorized_', 
-                            label: `未分类 (${categoryCount.get('未分类') || 0})`
+                            label: `未分类 (${browseCount.get('') || 0})`
                         }] : []),
                     ]}
                 />
@@ -2073,6 +2110,9 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                                 <Input placeholder="请输入或选择等待原因（可选）" />
                             </AutoComplete>
                         </Form.Item>
+                        <Form.Item name="isSensitive" valuePropName="checked" style={{marginBottom: 0}}>
+                            <Checkbox>标为敏感</Checkbox>
+                        </Form.Item>
                     </Form>
                 </div>
             </Modal>
@@ -2275,6 +2315,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
                 todoReasonOptions={todoReasonOptions}
                 onClose={closeDetail}
                 onSave={handleSaveItem}
+                onToggleSensitive={handleToggleSensitive}
                 onToggleFavorite={(item) => {
                     handleToggleFavorite(item);
                     setDetailItem({...item, extra: {...item.extra, isFavorite: !item.extra.isFavorite}});
@@ -2382,7 +2423,7 @@ function LibraryContent({addr, groupTitle, onDetailTitle}: LibraryProps) {
             {/* 时间线弹窗 */}
             <LibraryTimeline
                 visible={showTimeline}
-                items={allItems.filter((item) => item.derived.statusSnapshot.status !== LibraryItemStatus.ARCHIVED)}
+                items={timelineItems}
                 onClose={() => setShowTimeline(false)}
                 onItemClick={(itemId) => {
                     const item = allItems.find(i => i.taskId === itemId);

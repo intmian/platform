@@ -31,7 +31,7 @@ TODO, DOING, DONE, WAIT = 0, 1, 2, 3
 LOG_CHANGE_STATUS, LOG_SCORE, LOG_NOTE, LOG_CUTOFF, LOG_ADD = 0, 1, 2, 3, 4
 EXTRA_KEYS = {
     'pictureAddress', 'pictureAddressDetail', 'picturePreview', 'author', 'year', 'remark', 'category',
-    'isFavorite', 'currentRound', 'rounds', 'mainScoreID', 'createdAt', 'updatedAt',
+    'isFavorite', 'isSensitive', 'currentRound', 'rounds', 'mainScoreID', 'createdAt', 'updatedAt',
 }
 
 
@@ -393,6 +393,8 @@ def check_edited(extra: dict, old: dict) -> dict:
     unknown = set(extra) - EXTRA_KEYS - set(old)
     if unknown:
         fail(f'不认识的字段 {"、".join(sorted(unknown))}')
+    if 'isSensitive' in extra and not isinstance(extra['isSensitive'], bool):
+        fail('isSensitive 必须是布尔值')
     rounds = extra.get('rounds')
     if not isinstance(rounds, list) or not rounds or not all(isinstance(r, dict) for r in rounds):
         fail('rounds 至少要有一个周目')
@@ -476,7 +478,8 @@ def describe(title: str, extra: dict) -> list[str]:
     return [
         f'标题：{title}', f'分类：{extra.get("category") or "-"}', f'作者：{extra.get("author") or "-"}',
         f'年份：{extra.get("year") or "-"}', f'作品备注：{extra.get("remark") or "-"}',
-        f'收藏：{"是" if extra.get("isFavorite") else "否"}', f'入库时间：{local_text(extra.get("createdAt"))}',
+        f'收藏：{"是" if extra.get("isFavorite") else "否"}', f'敏感：{"是" if extra.get("isSensitive") else "否"}',
+        f'入库时间：{local_text(extra.get("createdAt"))}',
         f'最近更新：{local_text(extra.get("updatedAt"))}', f'当前状态：{status_text(extra)}',
         f'主评分：{score_text(main_score(extra)) or "-"}{"" if main else "（默认取最新）" if main_score(extra) else ""}',
         f'封面原图：{extra.get("pictureAddress") or "-"}', f'封面详情图：{extra.get("pictureAddressDetail") or "-"}',

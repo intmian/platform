@@ -7,6 +7,8 @@
 ```bash
 plat library groups
 plat library list -q 标题 --json
+plat library list -q 标题 --include-sensitive
+plat library list --only-sensitive
 plat library list -g 12 --category 图书 --favorite --sort score
 plat library list -s 鸽了 --sort default
 plat library stats
@@ -17,6 +19,7 @@ plat library score list 123
 ```
 
 - list、stats、timeline 默认跨库，`-g` 限一个分组，`-q` 搜标题、作者、分类和作品备注，`--category` 精确匹配，`--favorite` 只看收藏。按用户现有分类用词登记，可用 stats 先看分布。list 和 timeline 可带 --json。stats 返回 JSON，每部作品按当前状态、分类、主评分各计一次，空字符串表示缺项。list 和 stats 支持 `-s 无状态`。
+- list、stats、timeline 默认排除敏感作品，带 `-q` 也一样。加 `--include-sensitive` 包含敏感作品，`--only-sensitive` 只看敏感作品，二者互斥。按 ID 查看或修改不受限制。网页搜索始终查全库。
 - list 默认最近更新在前。`--sort default` 按网页顺序排进行中、搁置、无状态、等待、已完成、鸽了、放弃、归档，同状态收藏优先。`--sort score` 按主评分从高到低。
 - timeline 按事件时间倒序，起始含、截止不含。取作品所有周目中最晚断点，隐藏更早日志。保留每条原始事件，不合并同日开始和完成。查某部作品未截断的历史用 history。全库筛选、统计和时间线都不拉私人备注或评价正文。
 - show 查完整作品。history 按周目显示日志和 ID。需要私人备注时仅对指定作品加 `--notes`。正式评价只用 score list 查。要批量查作品用一次 show 多个 ID，避免多次全量拉库。
@@ -25,6 +28,9 @@ plat library score list 123
 
 ```bash
 plat library record "作品名" --category 图书 --author 作者 --year 2024 --remark "别名" --favorite -s 等待
+plat library record "作品名" --sensitive
+plat library set 123 sensitive=1
+plat library set 123 sensitive=0
 plat library record "穹顶守护者" --category 游戏 --added "2026-12-18 23:09" --start "2026-12-18 23:09" --end "2026-12-19 00:09" -s 放弃 --score 3+ --comment "内容空泛"
 plat library record --id 123 --new-round 二周目 --start 2026-12-20
 plat library record --id 123 --end 2026-12-28 -s 已完成 --score 4 --main
@@ -33,6 +39,8 @@ plat library status 123 搁置 -c "等更新" --at 2026-12-23
 ```
 
 写入先预览，按总指南加 `--yes`。同名先查作品，继续登记用 `--id`，确为另一部用 `--new`。多个库新增时用 `-g`。时间可写本地日期、日期时间或 `2026-12-18T23:09+08:00`。日期按本地零点。入库时间默认现在，历史补录可分别指定 `--added`、`--start`、`--end`、`--status-at` 和 `--score-at`。
+
+敏感标记属于整部作品（`isSensitive`），缺省为否。record 加 `--sensitive` 可以在新建或补录时标记，省略时保留原值。set 用 `sensitive=1` 标记、`sensitive=0` 取消。单改标记不刷新作品更新时间。
 
 四种文字各有用途。作品资料或别名写 remark，等待或搁置原因写 record 的 --reason 或 status 的 -c，正式评价跟评分写 --comment，自己的阅读笔记、观后感草稿等用 note。用户没提私人备注时不自动加。
 

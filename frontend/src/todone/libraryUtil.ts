@@ -35,6 +35,7 @@ export function createDefaultLibraryExtra(): LibraryExtra {
         remark: '',
         category: '',
         isFavorite: false,
+        isSensitive: false,
         currentRound: 0,
         rounds: [{
             id: createLibraryRoundID(),
@@ -84,6 +85,7 @@ export function parseLibraryExtra(note: string): LibraryExtra {
         if (parsed.isFavorite === undefined) {
             parsed.isFavorite = false;
         }
+        parsed.isSensitive ??= false;
         if (parsed.pictureAddressDetail === undefined) {
             parsed.pictureAddressDetail = '';
         }
@@ -112,6 +114,7 @@ export function serializeLibraryExtra(extra: LibraryExtra): string {
         remark: extra.remark || '',
         category: extra.category || '',
         isFavorite: Boolean(extra.isFavorite),
+        isSensitive: Boolean(extra.isSensitive),
         currentRound: extra.currentRound,
         rounds: extra.rounds.map((round) => ({
             ...round,

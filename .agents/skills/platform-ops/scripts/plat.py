@@ -246,7 +246,7 @@ def read_body(arg: str | None) -> dict:
 
 LIBRARY_GROUP_TYPE = 1
 LIBRARY_SUBGROUP = '_library_items_'
-SET_FIELDS = {'title', 'author', 'year', 'category', 'remark', 'favorite'}
+SET_FIELDS = {'title', 'author', 'year', 'category', 'remark', 'favorite', 'sensitive'}
 
 
 class Library:
@@ -343,6 +343,7 @@ def summarize(task: dict, extra=None) -> dict:
         'id': task['ID'], 'title': task['Title'], 'category': extra.get('category', ''),
         'author': extra.get('author', ''), 'year': extra.get('year'), 'status': model.status_text(extra),
         'score': model.score_text(model.main_score(extra)), 'favorite': bool(extra.get('isFavorite')),
+        'sensitive': bool(extra.get('isSensitive')),
         'rounds': len(extra.get('rounds') or []), 'updatedAt': extra.get('updatedAt', ''),
     }
 
@@ -407,10 +408,11 @@ def apply_fields(extra: dict, fields: dict) -> None:
             extra.pop('year', None)
             if v:
                 extra['year'] = int(v)
-        elif k == 'favorite':
+        elif k in ('favorite', 'sensitive'):
             if v.lower() not in ('1', 'true', 'yes', 'y', '是', '0', 'false', 'no', 'n', '否', ''):
-                raise CliError('收藏请写 favorite=1 或 favorite=0')
-            extra['isFavorite'] = v.lower() in ('1', 'true', 'yes', 'y', '是')
+                raise CliError(f'请写 {k}=1 或 {k}=0')
+            key = 'isFavorite' if k == 'favorite' else 'isSensitive'
+            extra[key] = v.lower() in ('1', 'true', 'yes', 'y', '是')
         else:
             extra[k] = v
 
@@ -428,6 +430,8 @@ def lib_list(args, lib: Library) -> None:
             print(f"跳过作品 {t['ID']}：{error}", file=sys.stderr)
             continue
         s['groupId'], s['group'] = g['GroupID'], g['Title']
+        if not args.include_sensitive and s['sensitive'] != args.only_sensitive:
+            continue
         if want and not s['status'].startswith(want):
             continue
         if args.category is not None and s['category'] != args.category:
@@ -544,6 +548,8 @@ def lib_record(args, lib: Library) -> None:
     fields = {k: getattr(args, k) for k in ('author', 'year', 'category', 'remark')}
     if args.favorite:
         fields['favorite'] = '1'
+    if args.sensitive:
+        fields['sensitive'] = '1'
     pic = cover.prepare(*cover.load_source(args.cover), cover.parse_crop(args.crop)) if args.cover else None
     more = [cover.describe(pic) if pic else '', f'评价：{args.comment}' if args.comment else '']
 
@@ -567,7 +573,7 @@ def lib_record(args, lib: Library) -> None:
         task_id = (lib.c.call('todone', 'createTask', req).get('Task') or {}).get('ID')
         record_write(lib.c, 'library.record', {'task_id': task_id, 'title': title, 'created': True})
         if not task_id:
-            raise CliError('后端没返回作品 ID，用 library list -q 查一下有没有建成，再决定是否重试')
+            raise CliError('后端没返回作品 ID，用 library list --include-sensitive -q 查一下有没有建成，再决定是否重试')
     else:
         if args.new or args.group is not None:
             raise CliError('--new 和 -g 只用于新作品')
@@ -746,6 +752,9 @@ def add_library_parser(lib, with_yes) -> None:
         sp.add_argument('-q', '--query', help='搜标题、作者、分类、作品备注')
         sp.add_argument('--category', help='精确匹配分类')
         sp.add_argument('--favorite', action='store_true', help='仅收藏')
+        scope = sp.add_mutually_exclusive_group()
+        scope.add_argument('--include-sensitive', action='store_true', help='包含敏感作品（默认排除，搜索也一样）')
+        scope.add_argument('--only-sensitive', action='store_true', help='仅敏感作品')
         if name != 'stats':
             sp.add_argument('--json', action='store_true')
         if name == 'timeline':
@@ -771,6 +780,7 @@ def add_library_parser(lib, with_yes) -> None:
     for name, text in (('category', '分类'), ('author', '作者'), ('year', '年份'), ('remark', '作品备注（公开资料，可写别名）')):
         sp.add_argument(f'--{name}', help=text)
     sp.add_argument('--favorite', action='store_true', help='收藏')
+    sp.add_argument('--sensitive', action='store_true', help='标为敏感，取消用 set 作品ID sensitive=0')
     sp.add_argument('--cover', help='封面图片，本地文件或网址')
     sp.add_argument('--crop', help='封面裁剪区域 左,上,宽,高，默认居中')
     which = sp.add_mutually_exclusive_group()

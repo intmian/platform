@@ -96,6 +96,7 @@ export interface LibraryExtra {
     remark?: string                 // 作品备注
     category: string                // 分类（动漫/电影/游戏/小说等）
     isFavorite?: boolean            // 是否收藏
+    isSensitive?: boolean           // 默认浏览时隐藏，搜索和详情直达仍可见
     currentRound: number            // 当前周目索引
     rounds: LibraryRound[]          // 所有周目数据
     mainScoreID?: string            // 主评分稳定 UUID

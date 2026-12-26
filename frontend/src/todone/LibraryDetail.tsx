@@ -4,6 +4,7 @@ import {
     AutoComplete,
     Button,
     Card,
+    Checkbox,
     Col,
     Collapse,
     DatePicker,
@@ -40,6 +41,7 @@ import {
     DownloadOutlined,
     EllipsisOutlined,
     EditOutlined,
+    EyeInvisibleOutlined,
     EyeOutlined,
     FileTextOutlined,
     PauseOutlined,
@@ -287,10 +289,11 @@ interface LibraryDetailProps {
     onClose: () => void;
     onSave: (item: LibraryItemFull) => Promise<boolean>;
     onToggleFavorite?: (item: LibraryItemFull) => void;
+    onToggleSensitive: (item: LibraryItemFull) => void;
     onDelete?: (item: LibraryItemFull) => void;
 }
 
-export default function LibraryDetail({visible, item, noteContext, categories = [], todoReasonOptions = [], onClose, onSave, onToggleFavorite, onDelete}: LibraryDetailProps) {
+export default function LibraryDetail({visible, item, noteContext, categories = [], todoReasonOptions = [], onClose, onSave, onToggleFavorite, onToggleSensitive, onDelete}: LibraryDetailProps) {
     const voiceBusy = useLibraryVoiceBusy();
     const isMobile = useIsMobile();
     const appActive = useIsAppActive();
@@ -635,13 +638,6 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
     useLayoutEffect(() => {
         if (item) {
             setLocalItem(JSON.parse(JSON.stringify(item)));
-            form.setFieldsValue({
-                title: item.title,
-                author: item.extra.author,
-                year: item.extra.year,
-                remark: item.extra.remark,
-                category: item.extra.category,
-            });
             setDetailLogFilter('compactNote');
             setShowRemarkPreview(false);
             setShowLogNotePreview(false);
@@ -659,7 +655,20 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
         } else {
             scoreDetailTaskIDRef.current = null;
         }
-    }, [item, form]);
+    }, [item]);
+
+    // 每次进入编辑都从已保存的作品取值，避免取消后的勾选残留到下次保存。
+    useLayoutEffect(() => {
+        if (!item || !editMode) return;
+        form.setFieldsValue({
+            title: item.title,
+            author: item.extra.author,
+            year: item.extra.year,
+            remark: item.extra.remark,
+            category: item.extra.category,
+            isSensitive: !!item.extra.isSensitive,
+        });
+    }, [item, editMode, form]);
 
     // 保存基本信息
     const handleSaveBasicInfo = () => {
@@ -682,6 +691,7 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                     year: typeof values.year === 'number' ? values.year : undefined,
                     remark: values.remark?.trim() || '',
                     category: values.category || '',
+                    isSensitive: !!values.isSensitive,
                 },
             };
             
@@ -1879,6 +1889,12 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                         icon: localItem.extra.isFavorite ? <StarFilled/> : <StarOutlined/>,
                     }] : []),
                     {
+                        key: 'sensitive',
+                        label: localItem.extra.isSensitive ? '取消敏感标记' : '标为敏感',
+                        icon: <EyeInvisibleOutlined/>,
+                        disabled: editMode,
+                    },
+                    {
                         key: 'imageLibrary',
                         label: '图片库',
                         icon: <EyeOutlined/>,
@@ -1887,6 +1903,10 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                 onClick: ({key}) => {
                     if (key === 'favorite' && onToggleFavorite) {
                         onToggleFavorite(localItem);
+                        return;
+                    }
+                    if (key === 'sensitive') {
+                        onToggleSensitive(localItem);
                         return;
                     }
                     if (key === 'imageLibrary') {
@@ -2091,6 +2111,9 @@ export default function LibraryDetail({visible, item, noteContext, categories = 
                                         (option?.label ?? '').toLowerCase().includes(input.toLowerCase())
                                     }
                                 />
+                            </Form.Item>
+                            <Form.Item name="isSensitive" valuePropName="checked" style={{marginBottom: 8}}>
+                                <Checkbox>标为敏感</Checkbox>
                             </Form.Item>
                             <Form.Item label="封面">
                                 <Space>
