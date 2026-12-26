@@ -160,10 +160,10 @@ export function Desktop({onSearch}: { onSearch: () => void }) {
         const t = window.setTimeout(startIntro, 1200);
         return () => window.clearTimeout(t);
     }, []);
-    // 要比最慢的那段入场动画长（最后一个图标约 1 秒），提前去掉 class 会让动画中途跳到终点
+    // 150ms 的同步入场结束后移除样式，切回桌面时不重播
     useEffect(() => {
         if (intro !== "entering") return;
-        const t = window.setTimeout(() => setIntro("done"), 1200);
+        const t = window.setTimeout(() => setIntro("done"), 180);
         return () => window.clearTimeout(t);
     }, [intro]);
 
@@ -268,13 +268,12 @@ export function Desktop({onSearch}: { onSearch: () => void }) {
     const tileSize = isMobile ? 58 : 64;
     // 手机上 Dock 要放下 5 个图标加一条分隔线，图标小一号
     const dockTileSize = isMobile ? 50 : 64;
-    const renderTile = (item: DesktopItem, area: Area, index: number) => <Tile
+    const renderTile = (item: DesktopItem, area: Area) => <Tile
         key={item.id}
         sortId={area === "dock" ? dockSortId(item.id) : item.id}
         rowStart={area === "grid" && item.id === firstLinkId && grid[0]?.id !== firstLinkId}
         item={item}
         area={area}
-        index={index}
         size={area === "dock" ? dockTileSize : tileSize}
         editing={editing}
         showLabel={area === "grid"}
@@ -334,7 +333,7 @@ export function Desktop({onSearch}: { onSearch: () => void }) {
                     onDragCancel={() => setDropTarget(null)}>
             <SortableContext items={grid.map((i) => i.id)} strategy={rectSortingStrategy}>
                 <DropArea id="grid" className="pf-grid" highlight={dropTarget === "grid"} onBlankClick={editing ? stopEditing : undefined}>
-                    {grid.map((i, n) => renderTile(i, "grid", n))}
+                    {grid.map((i) => renderTile(i, "grid"))}
                     {editing && <div className="pf-icon">
                         <button className="pf-icon-btn" onClick={() => setAdding(true)}>
                             <span className="pf-tile pf-tile-add" style={{width: tileSize, height: tileSize}}><PlusOutlined/></span>
@@ -347,7 +346,7 @@ export function Desktop({onSearch}: { onSearch: () => void }) {
             {(dock.length > 0 || dockRecents.length > 0 || editing) &&
                 <SortableContext items={dock.map((i) => dockSortId(i.id))} strategy={horizontalListSortingStrategy}>
                     <DropArea id="dock" className={`pf-dock${dock.length === 0 ? " is-empty" : ""}`} highlight={dropTarget === "dock"}>
-                        {dock.map((i, n) => renderTile(i, "dock", n))}
+                        {dock.map((i) => renderTile(i, "dock"))}
                         {dockRecents.length > 0 && <>
                             {dock.length > 0 && <span className="pf-dock-sep"/>}
                             {dockRecents.map((r) => <RecentTile key={r.appId} appId={r.appId} title={r.title}

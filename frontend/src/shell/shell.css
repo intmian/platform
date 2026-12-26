@@ -966,7 +966,6 @@ html.pf-no-homebar {
     text-align: center;
     box-shadow: 0 0 0 2px var(--desk-bg), 0 2px 6px rgba(200, 40, 40, .3);
     font-variant-numeric: tabular-nums;
-    animation: pf-pop .35s cubic-bezier(.3, 1.6, .5, 1) both;
 }
 
 /* 电脑上鼠标移到图标、卡片上轻微浮起 */
@@ -1158,51 +1157,26 @@ html.pf-no-homebar {
     background: rgba(255, 255, 255, .35);
 }
 
-/* 第一次进桌面分两步：
-   is-waiting：数据和插画图片还没到，只有壁纸的柔光从启动画面的米色底上晕开，其他都先藏着；
-   is-entering：都到齐了，插画淡入，问候语、小组件、图标、Dock 一次性依次浮现。
-   柔光的淡入两个阶段都挂同一个动画：class 切换时动画名不变，就会接着播，不会被截断或重播 */
-@keyframes pf-rise-in {
-    from { opacity: 0; transform: translateY(10px) scale(.96); }
-}
-
+/* 加载时只显示柔光，内容就绪后各区域同步浮现，图标再多也不延迟。 */
 .pf-desktop.is-waiting::before,
-.pf-desktop.is-entering::before {
-    animation: pf-fade .6s ease both;
-}
-
+.pf-desktop.is-entering::before,
 .pf-desktop.is-entering .pf-desk-art {
-    animation: pf-fade .7s ease both;
+    animation: pf-fade .15s ease-out backwards;
 }
 
 .pf-desktop.is-waiting > * {
     visibility: hidden;
 }
 
-.pf-desktop.is-entering .pf-desk-top {
-    animation: pf-head-in .45s cubic-bezier(.2, .8, .2, 1) backwards;
-}
-
-@keyframes pf-head-in {
-    from { opacity: 0; transform: translateY(6px); }
-}
-
-.pf-desktop.is-entering .pf-widget-slot,
-.pf-desktop.is-entering .pf-grid > .pf-icon {
-    animation: pf-rise-in .45s cubic-bezier(.2, .8, .2, 1) backwards;
-}
-
-.pf-desktop.is-entering .pf-grid > .pf-icon {
-    /* 图标多时错开的间隔封顶，整段入场不超过 1 秒左右 */
-    animation-delay: calc(120ms + min(var(--i, 0), 16) * 28ms);
-}
-
+.pf-desktop.is-entering .pf-desk-top,
+.pf-desktop.is-entering .pf-widgets,
+.pf-desktop.is-entering .pf-grid,
 .pf-desktop.is-entering .pf-dock {
-    animation: pf-dock-in .5s cubic-bezier(.2, .8, .2, 1) backwards .15s;
+    animation: pf-rise-in .15s ease-out backwards;
 }
 
-@keyframes pf-dock-in {
-    from { opacity: 0; transform: translateY(24px); }
+@keyframes pf-rise-in {
+    from { opacity: 0; transform: translateY(3px); }
 }
 
 /* 刚加到桌面的图标“跳”一下 */
@@ -1253,6 +1227,7 @@ html.pf-no-homebar {
 
 /* 系统设置了“减少动态效果”时全部关掉 */
 @media (prefers-reduced-motion: reduce) {
+    .pf-desktop::before,
     .pf-desktop *,
     .pf-homebar,
     .pf-homebar *,

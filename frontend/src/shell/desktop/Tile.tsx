@@ -21,7 +21,7 @@ export function ItemGlyph({item, size}: { item: DesktopItem; size: number }) {
 }
 
 // 桌面上的一个图标。平时：点击打开，长按（或右键）进入编辑。编辑时：拖动排序，点击打开设置，左上角减号移除。
-export function Tile({item, sortId, area, rowStart, size, editing, showLabel = true, badge, index = 0, onOpen, onEdit, onStartEditing, onRemove}: {
+export function Tile({item, sortId, area, rowStart, size, editing, showLabel = true, badge, onOpen, onEdit, onStartEditing, onRemove}: {
     item: DesktopItem;
     sortId: string;
     area: "grid" | "dock";
@@ -30,7 +30,6 @@ export function Tile({item, sortId, area, rowStart, size, editing, showLabel = t
     editing: boolean;
     showLabel?: boolean;
     badge?: number;
-    index?: number;
     onOpen: () => void;
     onEdit: () => void;
     onStartEditing: () => void;
@@ -50,7 +49,7 @@ export function Tile({item, sortId, area, rowStart, size, editing, showLabel = t
     return <div
         ref={setNodeRef}
         className={`pf-icon${rowStart ? " is-row-start" : ""}${editing ? " is-editing" : ""}${isDragging ? " is-dragging" : ""}${pop ? " is-pop" : ""}`}
-        style={{transform: CSS.Translate.toString(transform), transition, ["--i" as string]: index}}
+        style={{transform: CSS.Translate.toString(transform), transition}}
         {...(editing ? attributes : {})}
         {...(editing ? listeners : {})}
     >

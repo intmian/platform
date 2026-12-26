@@ -76,13 +76,13 @@ export function Widgets({ids, data, editing}: { ids: string[]; data: DesktopData
     return <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
         <SortableContext items={ids} strategy={rectSortingStrategy}>
             <div className={`pf-widgets${editing ? " is-editing" : ""}`}>
-                {ids.map((id, i) => <WidgetSlot key={id} id={id} index={i} data={data} editing={editing}/>)}
+                {ids.map((id) => <WidgetSlot key={id} id={id} data={data} editing={editing}/>)}
             </div>
         </SortableContext>
     </DndContext>;
 }
 
-function WidgetSlot({id, index, data, editing}: { id: string; index: number; data: DesktopData; editing: boolean }) {
+function WidgetSlot({id, data, editing}: { id: string; data: DesktopData; editing: boolean }) {
     const {attributes, listeners, setNodeRef, transform, transition, isDragging} = useSortable({id, disabled: !editing});
     const def = WIDGETS.find((w) => w.id === id);
     if (!def) return null;
@@ -96,7 +96,7 @@ function WidgetSlot({id, index, data, editing}: { id: string; index: number; dat
     if (!body && !editing) return null;
     return <div ref={setNodeRef}
                 className={`pf-widget-slot${isDragging ? " is-dragging" : ""}`}
-                style={{transform: CSS.Translate.toString(transform), transition, animationDelay: `${index * 50}ms`}}
+                style={{transform: CSS.Translate.toString(transform), transition}}
                 {...(editing ? attributes : {})}
                 {...(editing ? listeners : {})}>
         {body ?? <WidgetFrame title={def.name} quiet>暂时没有内容</WidgetFrame>}
